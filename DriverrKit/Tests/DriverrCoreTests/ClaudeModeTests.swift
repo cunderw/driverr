@@ -19,6 +19,37 @@ struct ClaudeModeTests {
     #expect(mode(PaneScreenFixture.claudeCodeAutoOnTUI) == .auto)
   }
 
+  /// Claude Code 2.1.330 and later open the mode row with `-- INSERT --` while vim editor mode
+  /// is in INSERT. The mode's words are unchanged after it.
+  @Test("each mode of the cycle under vim INSERT, 2.1.335")
+  func vimInsert() {
+    #expect(mode(PaneScreenFixture.claudeCodeVimInsertManual) == .manual)
+    #expect(mode(PaneScreenFixture.claudeCodeVimInsertAcceptEdits) == .acceptEdits)
+    #expect(mode(PaneScreenFixture.claudeCodeVimInsertPlan) == .plan)
+    #expect(mode(PaneScreenFixture.claudeCodeVimInsertAuto) == .auto)
+    #expect(mode(PaneScreenFixture.claudeCodeVimNormalManual) == .manual)
+  }
+
+  /// At the phone's pane width the suffix after the name is cut, and the marker is still there.
+  @Test("vim INSERT at the phone's width, 2.1.335")
+  func vimInsertAtPhoneWidth() {
+    #expect(mode(PaneScreenFixture.claudeCodeVimInsertManualAt38) == .manual)
+    #expect(mode(PaneScreenFixture.claudeCodeVimInsertAcceptEditsAt38) == .acceptEdits)
+    #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏸ manual mode on · ←…") == .some(.manual))
+    #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏵⏵ accept edits on · ") == .some(.acceptEdits))
+  }
+
+  /// The row itself, so the manual case cannot pass through the no-mode-row default. VISUAL
+  /// was seen on 2.1.335 with no `· ← 1 agent` after the name.
+  @Test("a vim prefix before the glyph still names the mode")
+  func vimPrefixRow() {
+    #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏸ manual mode on · ← 1 agent") == .some(.manual))
+    #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏵⏵ accept edits on · ← 1 agent") == .some(.acceptEdits))
+    #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏸ plan mode on · ← 1 agent") == .some(.plan))
+    #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏵⏵ auto mode on · ← 1 agent") == .some(.auto))
+    #expect(ClaudeMode.modeRowName("  -- VISUAL -- ⏸ manual mode on") == .some(.manual))
+  }
+
   @Test("a herdr-core terminal, which carries no styling")
   func core() {
     #expect(mode(PaneScreenFixture.claudeCodeManualOnCore) == .manual)
@@ -125,6 +156,26 @@ struct ClaudeModeTests {
     let bypass = [Self.rule, "❯\u{A0}", Self.rule, "  ⏵⏵ bypass permissions on"]
       .joined(separator: "\n")
     #expect(mode(bypass) == .bypassPermissions)
+  }
+
+  /// A row that carries a mode glyph says a mode is on screen. When it cannot be read, the
+  /// answer is unknown, never manual.
+  @Test("a mode glyph that does not parse is no answer, not manual")
+  func unreadGlyphIsNoAnswer() {
+    let prefixed = [Self.rule, "❯\u{A0}", Self.rule, "  [x] ⏸ manual mode on"]
+      .joined(separator: "\n")
+    #expect(mode(prefixed) == nil)
+    let bare = [Self.rule, "❯\u{A0}", Self.rule, "  ⏵⏵"].joined(separator: "\n")
+    #expect(mode(bare) == nil)
+  }
+
+  /// A row above the mode row that carries a glyph does not hide the mode row's answer.
+  @Test("a named mode wins over an unread glyph row above it")
+  func namedModeWinsOverUnreadGlyph() {
+    let screen = [
+      Self.rule, "❯\u{A0}", Self.rule, "  build ⏸ paused", "  ⏵⏵ accept edits on",
+    ].joined(separator: "\n")
+    #expect(mode(screen) == .acceptEdits)
   }
 
   /// Other footer rows open with a symbol too.

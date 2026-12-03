@@ -447,3 +447,87 @@ extension PaneScreenFixture {
     "  \u{1B}[37m⏸ manual mode on\u{1B}[2m · ← 1 agent\u{1B}[0m",
   ].joined(separator: "\n")
 }
+
+/// The bottom rows of screens from Claude Code 2.1.335 with vim editor mode on, one per mode,
+/// cycled with Shift-Tab. Read as Driverr reads the herdr TUI (`pane read --source visible
+/// --format ansi`), 50 columns. In INSERT the mode row opens with `-- INSERT --`, which
+/// 2.1.329 did not draw. 2.1.330 drew it too. In NORMAL the row has no prefix.
+extension PaneScreenFixture {
+  /// Manual mode, vim INSERT: the row opens `-- INSERT --`.
+  static let claudeCodeVimInsertManual = [
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7mAdvisor Tool (experimental) is on and may use…\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typecheck errors\"\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharbour-sheets\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;6mHaiku 5.5\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT --\u{1B}[0m \u{1B}[0m\u{1B}[38;5;7m⏸ manual mode on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · ← 1 agent\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Accept edits, vim INSERT.
+  static let claudeCodeVimInsertAcceptEdits = [
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7mAdvisor Tool (experimental) is on and may use…\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typecheck errors\"\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharbour-sheets\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mwk:15%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;6mHaiku 5.5\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT --\u{1B}[0m \u{1B}[0m\u{1B}[38;5;13m⏵⏵ accept edits on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · ← 1 agent\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Plan mode, vim INSERT. Plan mode switched the model to Sonnet.
+  static let claudeCodeVimInsertPlan = [
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7mAdvisor Tool (experimental) is on and may use…\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typecheck errors\"\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharbour-sheets\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mwk:15%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;6mSonnet 5.5\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT --\u{1B}[0m \u{1B}[0m\u{1B}[38;5;14m⏸ plan mode on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · ← 1 agent\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Auto mode, vim INSERT.
+  static let claudeCodeVimInsertAuto = [
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7mAdvisor Tool (experimental) is on and may use…\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typecheck errors\"\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharbour-sheets\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mwk:15%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;6mHaiku 5.5\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT --\u{1B}[0m \u{1B}[0m\u{1B}[38;5;11m⏵⏵ auto mode on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · ← 1 agent\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Manual mode, vim NORMAL: the row has no vim prefix.
+  static let claudeCodeVimNormalManual = [
+    "\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typecheck errors\"\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;6mNORMAL\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharbour-sheets\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mwk:15%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;6mHaiku 5.5\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;7m⏸ manual mode on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · ← 1 agent\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Manual mode, vim INSERT, at 38 columns, the width of a pane on the phone. Narrowed with
+  /// `terminal session control --cols 38`. The suffix is cut to `· ←…`.
+  static let claudeCodeVimInsertManualAt38 = [
+    "\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typecheck errors\"\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharbour-sheets\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mwk:15%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m ·…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT -- \u{1B}[0m\u{1B}[38;5;7m⏸ manual mode on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · ←…\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Accept edits, vim INSERT, at 38 columns. The suffix is cut to a bare `·`.
+  static let claudeCodeVimInsertAcceptEditsAt38 = [
+    "\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typecheck errors\"\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────────────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharbour-sheets\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mwk:15%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m ·…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT -- \u{1B}[0m\u{1B}[38;5;13m⏵⏵ accept edits on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · \u{1B}[0m",
+  ].joined(separator: "\n")
+}
