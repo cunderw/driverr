@@ -25,7 +25,9 @@ import Foundation
 /// - **A vim marker before the glyph does not count.** With vim editor mode on, 2.1.330 and
 ///   later open the row with `-- INSERT -- ` or `-- VISUAL -- `. NORMAL draws no marker.
 /// - **A narrow pane cuts the row.** At 18 columns it reads `⏸ manual mode` or
-///   `⏵⏵ accept  · …`. A whole name still counts; a cut one is no answer.
+///   `⏵⏵ accept  · …`. A whole name still counts; a cut one is no answer. Under a vim
+///   marker 18 columns leave `-- INSERT -- ⏸`, and 17 leave the marker alone. Both are no
+///   answer.
 /// - **A glyph that cannot be read is no answer.** A row that carries a mode glyph shows a
 ///   mode, so a row this reader cannot name must not read as manual.
 /// - **No mode row is manual.** Only when no footer row carries a mode glyph. Claude Code
@@ -41,8 +43,8 @@ public enum ClaudeMode: Hashable, Sendable {
   /// A mode this build does not know, by the footer's own words: `⏵⏵ <name> on`.
   case other(String)
 
-  /// The mode the screen shows, or `nil` when the screen gives no answer: no composer, or a
-  /// footer that carries a mode glyph and names no mode, for example a row cut too short.
+  /// The mode the screen shows, or `nil` when the screen gives no answer: no composer, a mode
+  /// row cut too short to name a mode, or a mode glyph in a row this reader cannot name.
   public init?(screen: PaneScreen) {
     let rows = screen.lines.map(\.text)
     guard let lowerRule = Self.composerLowerRule(in: rows) else { return nil }
@@ -51,7 +53,9 @@ public enum ClaudeMode: Hashable, Sendable {
       self = mode
       return
     }
-    guard !footer.contains(where: Self.carriesGlyph) else { return nil }
+    // A mode row cut too short, or a glyph this reader cannot place: a mode is on screen.
+    guard !footer.contains(where: { Self.modeRowName($0) != nil || Self.carriesGlyph($0) })
+    else { return nil }
     self = .manual
   }
 
@@ -123,10 +127,13 @@ public enum ClaudeMode: Hashable, Sendable {
 
   /// For a mode row, `.some` of the mode it names, or `.some(nil)` when it is cut too short
   /// to name one. `nil` for a row that is not the mode row. A leading vim marker
-  /// (`-- INSERT -- `) does not count.
+  /// (`-- INSERT -- `) does not count, and a marker alone is a row cut too short.
   static func modeRowName(_ row: String) -> ClaudeMode?? {
     // `.whitespacesAndNewlines` covers the no-break space and herdr's carriage return.
-    let trimmed = droppingVimMarker(row.trimmingCharacters(in: .whitespacesAndNewlines))
+    let whole = row.trimmingCharacters(in: .whitespacesAndNewlines)
+    let afterMarker = droppingVimMarker(whole)
+    if afterMarker?.isEmpty == true { return .some(nil) }
+    let trimmed = afterMarker ?? Substring(whole)
     let space = trimmed.firstIndex(of: " ") ?? trimmed.endIndex
     guard glyphs.contains(String(trimmed[..<space])) else { return nil }
     let rest = space == trimmed.endIndex ? "" : trimmed[trimmed.index(after: space)...]
@@ -145,18 +152,17 @@ public enum ClaudeMode: Hashable, Sendable {
 
   /// The row after a leading vim marker, `-- <WORD> --` and the spaces after it. The word is
   /// any run of capitals and spaces, so `-- VISUAL --` and `-- VISUAL LINE --` match too.
-  /// The row unchanged when it has no marker.
-  static func droppingVimMarker(_ row: String) -> Substring {
-    let all = Substring(row)
-    guard all.hasPrefix("-- ") else { return all }
-    let afterOpen = all.dropFirst(3)
-    guard let close = afterOpen.range(of: " --") else { return all }
+  /// `nil` when the row has no marker.
+  static func droppingVimMarker(_ row: String) -> Substring? {
+    guard row.hasPrefix("-- ") else { return nil }
+    let afterOpen = row.dropFirst(3)
+    guard let close = afterOpen.range(of: " --") else { return nil }
     let word = afterOpen[..<close.lowerBound]
     guard word.first?.isUppercase == true,
       word.allSatisfy({ $0 == " " || $0.isUppercase })
-    else { return all }
+    else { return nil }
     let rest = afterOpen[close.upperBound...]
-    guard rest.isEmpty || rest.first == " " else { return all }
+    guard rest.isEmpty || rest.first == " " else { return nil }
     return rest.drop(while: { $0 == " " })
   }
 
