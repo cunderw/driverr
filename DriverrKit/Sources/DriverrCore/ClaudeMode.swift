@@ -22,8 +22,9 @@ import Foundation
 /// - **The words name the mode, not the glyph.** `⏸` marks both manual and plan.
 /// - **Nothing after the name counts.** The row ends in `(shift+tab to cycle)`, in
 ///   `· ← 1 agent`, or in nothing, by width and version.
-/// - **A vim marker before the glyph does not count.** With vim editor mode on, 2.1.330 and
-///   later open the row with `-- INSERT -- ` or `-- VISUAL -- `. NORMAL draws no marker.
+/// - **A vim marker before the glyph does not count.** With vim editor mode on, 2.1.335 opens
+///   the row with `-- INSERT -- ` in INSERT and draws no marker in NORMAL. `-- VISUAL -- ` is
+///   reported too. A marker with no glyph after it is no answer.
 /// - **A narrow pane cuts the row.** At 18 columns it reads `⏸ manual mode` or
 ///   `⏵⏵ accept  · …`. A whole name still counts; a cut one is no answer. Under a vim
 ///   marker 18 columns leave `-- INSERT -- ⏸`, and 17 leave the marker alone. Both are no
@@ -127,15 +128,17 @@ public enum ClaudeMode: Hashable, Sendable {
 
   /// For a mode row, `.some` of the mode it names, or `.some(nil)` when it is cut too short
   /// to name one. `nil` for a row that is not the mode row. A leading vim marker
-  /// (`-- INSERT -- `) does not count, and a marker alone is a row cut too short.
+  /// (`-- INSERT -- `) makes the row the mode row: a Claude Code that draws the marker
+  /// always names the mode, so a marker with no glyph after it is a row with no answer.
   static func modeRowName(_ row: String) -> ClaudeMode?? {
     // `.whitespacesAndNewlines` covers the no-break space and herdr's carriage return.
     let whole = row.trimmingCharacters(in: .whitespacesAndNewlines)
     let afterMarker = droppingVimMarker(whole)
-    if afterMarker?.isEmpty == true { return .some(nil) }
     let trimmed = afterMarker ?? Substring(whole)
     let space = trimmed.firstIndex(of: " ") ?? trimmed.endIndex
-    guard glyphs.contains(String(trimmed[..<space])) else { return nil }
+    guard glyphs.contains(String(trimmed[..<space])) else {
+      return afterMarker == nil ? nil : .some(nil)
+    }
     let rest = space == trimmed.endIndex ? "" : trimmed[trimmed.index(after: space)...]
     if let on = rest.range(of: " on", options: .literal), isNameEnd(rest[on.upperBound...]) {
       let name = rest[..<on.lowerBound].lowercased()
@@ -151,7 +154,7 @@ public enum ClaudeMode: Hashable, Sendable {
   }
 
   /// The row after a leading vim marker, `-- <WORD> --` and the spaces after it. The word is
-  /// any run of capitals and spaces, so `-- VISUAL --` and `-- VISUAL LINE --` match too.
+  /// any run of capitals and spaces, not the literal `INSERT`.
   /// `nil` when the row has no marker.
   static func droppingVimMarker(_ row: String) -> Substring? {
     guard row.hasPrefix("-- ") else { return nil }

@@ -451,7 +451,7 @@ extension PaneScreenFixture {
 /// The bottom rows of screens from Claude Code 2.1.335 with vim editor mode on, one per mode,
 /// cycled with Shift-Tab. Read as Driverr reads the herdr TUI (`pane read --source visible
 /// --format ansi`), 50 columns. In INSERT the mode row opens with `-- INSERT --`, which
-/// 2.1.329 did not draw. 2.1.330 drew it too. In NORMAL the row has no prefix.
+/// 2.1.329 did not draw. In NORMAL the row has no prefix.
 extension PaneScreenFixture {
   /// Manual mode, vim INSERT: the row opens `-- INSERT --`.
   static let claudeCodeVimInsertManual = [

@@ -19,7 +19,7 @@ struct ClaudeModeTests {
     #expect(mode(PaneScreenFixture.claudeCodeAutoOnTUI) == .auto)
   }
 
-  /// Claude Code 2.1.330 and later open the mode row with `-- INSERT --` while vim editor mode
+  /// Claude Code 2.1.335 opens the mode row with `-- INSERT --` while vim editor mode
   /// is in INSERT. The mode's words are unchanged after it.
   @Test("each mode of the cycle under vim INSERT, 2.1.335")
   func vimInsert() {
@@ -48,8 +48,8 @@ struct ClaudeModeTests {
     #expect(mode(PaneScreenFixture.claudeCodeVimInsertManualAt17) == nil)
   }
 
-  /// The row itself, so the manual case cannot pass through the no-mode-row default. VISUAL
-  /// was seen on 2.1.335 with no `· ← 1 agent` after the name.
+  /// The row itself, so the manual case cannot pass through the no-mode-row default. The
+  /// VISUAL row is reported, not captured.
   @Test("a vim prefix before the glyph still names the mode")
   func vimPrefixRow() {
     #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏸ manual mode on · ← 1 agent") == .some(.manual))
@@ -57,7 +57,6 @@ struct ClaudeModeTests {
     #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏸ plan mode on · ← 1 agent") == .some(.plan))
     #expect(ClaudeMode.modeRowName("  -- INSERT -- ⏵⏵ auto mode on · ← 1 agent") == .some(.auto))
     #expect(ClaudeMode.modeRowName("  -- VISUAL -- ⏸ manual mode on") == .some(.manual))
-    #expect(ClaudeMode.modeRowName("  -- VISUAL LINE -- ⏸ plan mode on") == .some(.plan))
     // Dashes around something that is not a marker word leave the row as it is.
     #expect(ClaudeMode.modeRowName("  -- note -- ⏸ plan mode on") == nil)
     // A marker means a Claude Code that always names the mode, so whatever follows it in
