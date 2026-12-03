@@ -6,7 +6,8 @@ import Foundation
 /// prompt, not when Shift-Tab changes it. The screen says it at once, so the screen is read.
 ///
 /// The rules follow captures of Claude Code 2.1.329 on the herdr TUI, a herdr-core terminal
-/// and tmux, kept in `PaneScreenFixture`, and of 2.1.241 in the older fixtures there:
+/// and tmux, of 2.1.335 with vim editor mode on, kept in `PaneScreenFixture`, and of 2.1.241
+/// in the older fixtures there:
 ///
 /// ```
 /// ─────────────────────────────            ← the composer's upper rule
@@ -14,17 +15,21 @@ import Foundation
 /// ─────────────────────────────            ← its lower rule
 ///   INSERT | harbour-sheets                ← status-line rows, any number
 ///   ctx:-- · Haiku 5.5
-///   ⏸ manual mode on · ← 1 agent           ← the mode row
+///   -- INSERT -- ⏸ manual mode on · ← 1…   ← the mode row, after a vim marker or none
 /// ```
 ///
 /// - **Only rows below the lower rule count.** A conversation can say "plan mode on" too.
 /// - **The words name the mode, not the glyph.** `⏸` marks both manual and plan.
 /// - **Nothing after the name counts.** The row ends in `(shift+tab to cycle)`, in
 ///   `· ← 1 agent`, or in nothing, by width and version.
+/// - **A vim marker before the glyph does not count.** With vim editor mode on, 2.1.330 and
+///   later open the row with `-- INSERT -- ` or `-- VISUAL -- `. NORMAL draws no marker.
 /// - **A narrow pane cuts the row.** At 18 columns it reads `⏸ manual mode` or
 ///   `⏵⏵ accept  · …`. A whole name still counts; a cut one is no answer.
-/// - **No mode row is manual.** Claude Code 2.1.241 drew nothing in manual mode. 2.1.329
-///   draws `⏸ manual mode on`.
+/// - **A glyph that cannot be read is no answer.** A row that carries a mode glyph shows a
+///   mode, so a row this reader cannot name must not read as manual.
+/// - **No mode row is manual.** Only when no footer row carries a mode glyph. Claude Code
+///   2.1.241 drew nothing in manual mode. 2.1.329 draws `⏸ manual mode on`.
 public enum ClaudeMode: Hashable, Sendable {
   /// Claude asks before it edits or runs anything. Claude Code calls it "manual mode"; it is
   /// `--permission-mode default`.
@@ -37,17 +42,17 @@ public enum ClaudeMode: Hashable, Sendable {
   case other(String)
 
   /// The mode the screen shows, or `nil` when the screen gives no answer: no composer, or a
-  /// mode row cut too short to name one.
+  /// footer that carries a mode glyph and names no mode, for example a row cut too short.
   public init?(screen: PaneScreen) {
     let rows = screen.lines.map(\.text)
     guard let lowerRule = Self.composerLowerRule(in: rows) else { return nil }
     let footer = rows[(lowerRule + 1)...]
-    guard let row = footer.lazy.compactMap(Self.modeRowName).first else {
-      self = .manual
+    if let mode = footer.lazy.compactMap({ Self.modeRowName($0) ?? nil }).first {
+      self = mode
       return
     }
-    guard let mode = row else { return nil }
-    self = mode
+    guard !footer.contains(where: Self.carriesGlyph) else { return nil }
+    self = .manual
   }
 
   /// The button's words, short so the composer's field keeps its room. Claude Code's footer
@@ -117,14 +122,14 @@ public enum ClaudeMode: Hashable, Sendable {
   }
 
   /// For a mode row, `.some` of the mode it names, or `.some(nil)` when it is cut too short
-  /// to name one. `nil` for a row that is not the mode row.
+  /// to name one. `nil` for a row that is not the mode row. A leading vim marker
+  /// (`-- INSERT -- `) does not count.
   static func modeRowName(_ row: String) -> ClaudeMode?? {
     // `.whitespacesAndNewlines` covers the no-break space and herdr's carriage return.
-    let trimmed = row.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let space = trimmed.firstIndex(of: " "),
-      glyphs.contains(String(trimmed[..<space]))
-    else { return nil }
-    let rest = trimmed[trimmed.index(after: space)...]
+    let trimmed = droppingVimMarker(row.trimmingCharacters(in: .whitespacesAndNewlines))
+    let space = trimmed.firstIndex(of: " ") ?? trimmed.endIndex
+    guard glyphs.contains(String(trimmed[..<space])) else { return nil }
+    let rest = space == trimmed.endIndex ? "" : trimmed[trimmed.index(after: space)...]
     if let on = rest.range(of: " on", options: .literal), isNameEnd(rest[on.upperBound...]) {
       let name = rest[..<on.lowerBound].lowercased()
       return .some(names[name] ?? .other(name))
@@ -136,6 +141,28 @@ public enum ClaudeMode: Hashable, Sendable {
       if let range = name.range(of: cut) { name = name[..<range.lowerBound] }
     }
     return .some(names[name.trimmingCharacters(in: .whitespaces).lowercased()])
+  }
+
+  /// The row after a leading vim marker, `-- <WORD> --` and the spaces after it. The word is
+  /// any run of capitals and spaces, so `-- VISUAL --` and `-- VISUAL LINE --` match too.
+  /// The row unchanged when it has no marker.
+  static func droppingVimMarker(_ row: String) -> Substring {
+    let all = Substring(row)
+    guard all.hasPrefix("-- ") else { return all }
+    let afterOpen = all.dropFirst(3)
+    guard let close = afterOpen.range(of: " --") else { return all }
+    let word = afterOpen[..<close.lowerBound]
+    guard word.first?.isUppercase == true,
+      word.allSatisfy({ $0 == " " || $0.isUppercase })
+    else { return all }
+    let rest = afterOpen[close.upperBound...]
+    guard rest.isEmpty || rest.first == " " else { return all }
+    return rest.drop(while: { $0 == " " })
+  }
+
+  /// Whether a row carries a mode glyph as a word of its own, anywhere in the row.
+  static func carriesGlyph(_ row: String) -> Bool {
+    row.split(whereSeparator: \.isWhitespace).contains { glyphs.contains(String($0)) }
   }
 
   /// Whether " on" ends the name here: at the row's end or before its suffix.
