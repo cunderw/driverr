@@ -530,4 +530,38 @@ extension PaneScreenFixture {
     "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mwk:15%\u{1B}[0m\u{1B}[38;5;8m · \u{1B}[0m\u{1B}[38;5;2mfb:0%\u{1B}[0m\u{1B}[38;5;8m ·…\u{1B}[0m\r",
     "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT -- \u{1B}[0m\u{1B}[38;5;13m⏵⏵ accept edits on\u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m · \u{1B}[0m",
   ].joined(separator: "\n")
+
+  /// Manual mode, vim INSERT, at 18 columns: the row keeps the marker and the glyph only.
+  static let claudeCodeVimInsertManualAt18 = [
+    "\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typech…\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharb…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT -- \u{1B}[0m\u{1B}[38;5;7m⏸\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Accept edits, vim INSERT, at 18 columns: `⏵⏵` is cut to one `⏵`.
+  static let claudeCodeVimInsertAcceptEditsAt18 = [
+    "\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typech…\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m──────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mharb…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:5…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT -- \u{1B}[0m\u{1B}[38;5;13m⏵\u{1B}[0m",
+  ].joined(separator: "\n")
+
+  /// Manual mode, vim INSERT, at 17 columns: the row is the marker alone. 16 columns drew the
+  /// same row.
+  static let claudeCodeVimInsertManualAt17 = [
+    "\r",
+    "\u{1B}[0m\u{1B}[38;5;7m─────────────────\u{1B}[0m\r",
+    "❯\u{A0}\u{1B}[0m\u{1B}[2mTry \"fix typec…\u{1B}[0m\r",
+    "\u{1B}[0m\u{1B}[38;5;7m─────────────────\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[1m\u{1B}[38;5;2mINSERT\u{1B}[0m\u{1B}[38;5;8m | \u{1B}[0m\u{1B}[38;5;3mhar…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[38;5;8mctx:-- · \u{1B}[0m\u{1B}[38;5;2m5h:…\u{1B}[0m\r",
+    "  \u{1B}[0m\u{1B}[2m\u{1B}[38;5;7m-- INSERT --\u{1B}[0m",
+  ].joined(separator: "\n")
 }
