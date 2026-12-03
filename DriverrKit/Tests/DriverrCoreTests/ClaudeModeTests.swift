@@ -60,6 +60,9 @@ struct ClaudeModeTests {
     #expect(ClaudeMode.modeRowName("  -- VISUAL LINE -- ⏸ plan mode on") == .some(.plan))
     // Dashes around something that is not a marker word leave the row as it is.
     #expect(ClaudeMode.modeRowName("  -- note -- ⏸ plan mode on") == nil)
+    // A marker means a Claude Code that always names the mode, so whatever follows it in
+    // place of a glyph is no answer, never "not the mode row".
+    #expect(ClaudeMode.modeRowName("  -- INSERT -- Press Ctrl-C again to exit") == .some(nil))
   }
 
   @Test("a herdr-core terminal, which carries no styling")
