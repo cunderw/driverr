@@ -82,9 +82,12 @@ private struct ResultRow: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
       header {
+        // The fixed vertical size, because a stacked layout's title is still offered one
+        // line's height and truncated without it.
         Text(verbatim: hit.paneTitle)
           .font(.headline)
           .lineLimit(isLarge ? nil : 1)
+          .fixedSize(horizontal: false, vertical: isLarge)
         if !isLarge { Spacer(minLength: 0) }
         if let at = hit.match.timestamp {
           // Formatted once, not a live `Text(_:style:)`, which redraws every second and keeps
