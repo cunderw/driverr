@@ -190,6 +190,16 @@ struct ConnectionCoordinatorTests {
     }
   }
 
+  @Test("opening a port forward before connecting throws notConnected and opens nothing")
+  func forwardBeforeConnectThrows() async {
+    let transport = FakeSSHTransport()
+    let coordinator = ConnectionCoordinator(transport: transport)
+    await #expect(throws: AppError.notConnected(host: "the host")) {
+      _ = try await coordinator.openForward(port: 3000)
+    }
+    #expect(await transport.forwardedPorts.isEmpty)
+  }
+
   @Test("a command runs once connected")
   func runsCommand() async throws {
     let transport = FakeSSHTransport(responses: [

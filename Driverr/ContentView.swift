@@ -105,6 +105,12 @@ private struct NewAgentRequest: Identifiable {
   var id: DriverrCore.Host.ID { host.id }
 }
 
+/// Which host the port preview is for.
+private struct PortPreviewRequest: Identifiable {
+  let host: DriverrCore.Host
+  var id: DriverrCore.Host.ID { host.id }
+}
+
 /// The host list, and the way into everything else.
 struct ContentView: View {
   @Environment(\.appEnvironment) private var environment
@@ -148,6 +154,11 @@ struct ContentView: View {
   @State private var keySheet: KeySheetRequest?
   /// The New Agent sheet, opened from the host screen.
   @State private var newAgentSheet: NewAgentRequest?
+  /// The port preview, opened from the host screen.
+  @State private var portPreviewSheet: PortPreviewRequest?
+  /// The last port the preview opened, offered next time. Not a setting: it only fills the
+  /// field.
+  @AppStorage("portPreview.lastPort") private var lastPreviewPort = PortEntry.defaultPort
   /// The hook sheet on screen now, however it was opened. The dismiss setter reads it,
   /// because a waiting trust prompt makes `pendingHookOffer` return `nil`.
   @State private var shownHookSheet: HookSheetRequest?
@@ -310,6 +321,26 @@ struct ContentView: View {
           open: { openStartedAgent($0, on: request.host) },
           runner: { [connections] in connections.existingModel(for: request.host.id)?.hostCommandRunner() }
         ),
+        isRegularWidth: sizeClass == .regular
+      )
+    }
+    // The port preview, at the root for Install a Key's reason. It counts in
+    // `hasRootPresentation` and holds back the hook offer. The forward is opened through the
+    // registry on each open, because a reconnect replaces the host's connection.
+    .sheet(item: $portPreviewSheet) { request in
+      PortPreviewSheet(
+        model: PortPreviewModel(
+          hostName: request.host.displayName,
+          port: lastPreviewPort,
+          openForward: { [connections] port in
+            guard let model = connections.existingModel(for: request.host.id) else {
+              throw AppError.notConnected(host: request.host.displayName)
+            }
+            return try await model.openPortForward(port: port)
+          },
+          remember: { lastPreviewPort = $0 }
+        ),
+        connectionPhase: { [connections] in connections.existingModel(for: request.host.id)?.phase },
         isRegularWidth: sizeClass == .regular
       )
     }
@@ -496,6 +527,7 @@ struct ContentView: View {
     isShowingSettings || isShowingKeys || hostForm != nil || hostPendingDeletion != nil
       || connections.pendingHostKeyPrompt() != nil || hookSheet != nil
       || pendingHookOffer != nil || keySheet != nil || newAgentSheet != nil
+      || portPreviewSheet != nil
   }
 
   // MARK: - New Agent
@@ -526,7 +558,8 @@ struct ContentView: View {
     let scene = terminalPresenter.request?.scene
     let isRootPresenting =
       isShowingSettings || isShowingKeys || hostForm != nil || hostPendingDeletion != nil
-      || keySheet != nil || newAgentSheet != nil || scene?.isShowingPaneSheet == true
+      || keySheet != nil || newAgentSheet != nil || portPreviewSheet != nil
+      || scene?.isShowingPaneSheet == true
       || scene?.isShowingSubagentSheet == true || scene?.isShowingSettings == true
       || scene?.isShowingPhotoPicker == true || scene?.isShowingFileImporter == true
     guard let offer = connections.pendingHookOffer(isRootPresenting: isRootPresenting) else { return nil }
@@ -605,6 +638,7 @@ struct ContentView: View {
             onInstallHooks: { requestHookInstall(for: $0) },
             onInstallKey: { keySheet = KeySheetRequest(host: $0) },
             onNewAgent: { requestNewAgent(on: $0) },
+            onOpenPortPreview: { portPreviewSheet = PortPreviewRequest(host: $0) },
             offersHooksOnConnect: hostPick.offersHooksOnConnect(for: host.id),
             isSidebarCollapsed: isSidebarCollapsed
           )
@@ -687,6 +721,7 @@ struct ContentView: View {
         onInstallHooks: { requestHookInstall(for: $0) },
         onInstallKey: { keySheet = KeySheetRequest(host: $0) },
         onNewAgent: { requestNewAgent(on: $0) },
+        onOpenPortPreview: { portPreviewSheet = PortPreviewRequest(host: $0) },
         offersHooksOnConnect: hostPick.offersHooksOnConnect(for: host.id)
       )
       .id(host.id)

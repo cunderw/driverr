@@ -214,6 +214,8 @@ struct AppEnvironment {
           // Tailscale SSH's check mode on the way back. See `isSigningInOnReconnect`.
           authenticationBanner: holdsForSignIn ? signInBanner : nil,
           authenticationHold: holdsForSignIn ? .seconds(600) : nil,
+          // A host with nothing on the port preview's default port. See `isPreviewPortRefused`.
+          refusedPorts: isPreviewPortRefused ? [PortEntry.defaultPort] : [],
           // The app supplies herdr-shaped frames, because `DriverrSSH` must not learn herdr's
           // protocol, and the bridge command carries `--cols`/`--rows`, so it cannot be keyed.
           // Observers answer too, or a warm pane would look like a cold open when switched to.
@@ -385,6 +387,12 @@ struct AppEnvironment {
   /// install fails with the message a real host gives.
   static var isKeyInstallFailing: Bool {
     ProcessInfo.processInfo.arguments.contains("-uiTestingKeyInstallFails")
+  }
+
+  /// `-uiTestingPortRefused`: nothing listens on the port preview's default port, so Open
+  /// shows the refusal. Every other port answers with the fake's page.
+  static var isPreviewPortRefused: Bool {
+    ProcessInfo.processInfo.arguments.contains("-uiTestingPortRefused")
   }
 
   /// `-uiTestingKeyLoginRefused`: the fake transport refuses every private key but accepts
@@ -3034,6 +3042,15 @@ struct AppEnvironment {
     ProcessInfo.processInfo.arguments.contains("-uiTestingDropOnShellOpen")
   }
 
+  /// Whether this launch drops the link once the port preview's page has loaded.
+  ///
+  /// It waits for the second forwarded channel: the first is the forwarder's probe, and the
+  /// second carries the page. The notice over the page, and the reopen when the link comes
+  /// back, are then on screen.
+  static var isDroppingOnPortPreview: Bool {
+    ProcessInfo.processInfo.arguments.contains("-uiTestingDropOnPortPreview")
+  }
+
   /// One drop per launch, not per connection. `makeTransport` runs again on every reconnect,
   /// so arming each transport would drop the link on every reconnect, forever.
   private static let dropIsArmed = OneShot()
@@ -3043,9 +3060,18 @@ struct AppEnvironment {
   private static func armTheDrop(on transport: FakeSSHTransport) {
     let onPaneOpen = isDroppingOnPaneOpen
     let onShellOpen = isDroppingOnShellOpen
-    guard onPaneOpen || onShellOpen || isDroppingAfterConnect, dropIsArmed.take() else { return }
+    let onPortPreview = isDroppingOnPortPreview
+    guard onPaneOpen || onShellOpen || onPortPreview || isDroppingAfterConnect,
+      dropIsArmed.take()
+    else { return }
     Task {
-      if onPaneOpen {
+      if onPortPreview {
+        while await transport.forwardedPorts.count < 2 {
+          try? await Task.sleep(for: .milliseconds(25))
+        }
+        // A beat, so the page is on screen before the link goes.
+        try? await Task.sleep(for: .seconds(2))
+      } else if onPaneOpen {
         while await transport.streamedCommands.isEmpty {
           try? await Task.sleep(for: .milliseconds(25))
         }

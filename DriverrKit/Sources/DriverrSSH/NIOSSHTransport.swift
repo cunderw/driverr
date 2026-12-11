@@ -262,6 +262,58 @@ public actor NIOSSHTransport: SSHTransport {
     }
   }
 
+  /// The host a forwarded channel asks the server to connect to. See
+  /// `SSHTransport.directTCPIP(port:)`.
+  static let forwardTarget = "localhost"
+
+  public func directTCPIP(port: Int) async throws -> any ForwardedChannel {
+    let channel = try requireAuthenticatedChannel()
+    let hostname = host?.hostname ?? "the host"
+    let eventLoop = channel.eventLoop
+    let childPromise = eventLoop.makePromise(of: Channel.self)
+    let (stream, continuation) = AsyncThrowingStream.makeStream(
+      of: Data.self,
+      throwing: (any Error).self
+    )
+    // The originator is informational. Driverr's listener is on the phone's loopback, and the
+    // port says nothing useful to the host.
+    let target = SSHChannelType.DirectTCPIP(
+      targetHost: Self.forwardTarget,
+      targetPort: port,
+      originatorAddress: try SocketAddress(ipAddress: "127.0.0.1", port: 0)
+    )
+
+    channel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { result in
+      switch result {
+      case .success(let sshHandler):
+        sshHandler.createChannel(childPromise, channelType: .directTCPIP(target)) { child, _ in
+          child.eventLoop.makeCompletedFuture {
+            try child.pipeline.syncOperations.addHandler(
+              ForwardedChannelHandler(continuation: continuation)
+            )
+          }
+        }
+      case .failure(let error):
+        childPromise.fail(error)
+      }
+    }
+
+    do {
+      // Succeeds when the server confirms the open, which it does only once its own connect
+      // to the target has succeeded.
+      let child = try await childPromise.futureResult.get()
+      return NIOForwardedChannel(channel: child, output: stream, continuation: continuation)
+    } catch {
+      continuation.finish(throwing: error)
+      // Checked before `readableReason`, which reads every `NIOSSHError` as a failed handshake.
+      // Only a refused open is the port's fault; a link that closed stays a channel failure.
+      if let sshError = error as? NIOSSHError, sshError.type == .channelSetupRejected {
+        throw AppError.portUnreachable(host: hostname, port: port)
+      }
+      throw AppError.channelFailed(reason: Self.readableReason(for: error))
+    }
+  }
+
   public func disconnect() async {
     await teardown()
   }
@@ -827,6 +879,86 @@ private final class ExecStreamHandler: ChannelDuplexHandler {
     output.finish(throwing: error)
     standardError.finish(throwing: error)
     context.close(promise: nil)
+  }
+}
+
+/// Moves a forwarded channel's bytes into an `AsyncThrowingStream` and wraps outbound bytes.
+///
+/// Remote half-closure stays off. The far end closing its side is then the whole channel
+/// closing, which is what a browser's connection to the listener needs to hear.
+private final class ForwardedChannelHandler: ChannelDuplexHandler {
+  typealias InboundIn = SSHChannelData
+  typealias InboundOut = SSHChannelData
+  typealias OutboundIn = ByteBuffer
+  typealias OutboundOut = SSHChannelData
+
+  private let continuation: AsyncThrowingStream<Data, any Error>.Continuation
+
+  init(continuation: AsyncThrowingStream<Data, any Error>.Continuation) {
+    self.continuation = continuation
+  }
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    let channelData = unwrapInboundIn(data)
+    guard case .byteBuffer(let buffer) = channelData.data, channelData.type == .channel else {
+      return
+    }
+    continuation.yield(Data(buffer.readableBytesView))
+  }
+
+  func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+    let buffer = unwrapOutboundIn(data)
+    context.write(
+      wrapOutboundOut(SSHChannelData(type: .channel, data: .byteBuffer(buffer))),
+      promise: promise
+    )
+  }
+
+  func channelInactive(context: ChannelHandlerContext) {
+    continuation.finish()
+    context.fireChannelInactive()
+  }
+
+  func errorCaught(context: ChannelHandlerContext, error: any Error) {
+    continuation.finish(throwing: error)
+    context.close(promise: nil)
+  }
+}
+
+/// The `ForwardedChannel` handed to callers; owns the NIO child channel.
+private final class NIOForwardedChannel: ForwardedChannel, @unchecked Sendable {
+  let output: AsyncThrowingStream<Data, any Error>
+  private let channel: Channel
+  private let continuation: AsyncThrowingStream<Data, any Error>.Continuation
+
+  init(
+    channel: Channel,
+    output: AsyncThrowingStream<Data, any Error>,
+    continuation: AsyncThrowingStream<Data, any Error>.Continuation
+  ) {
+    self.channel = channel
+    self.output = output
+    self.continuation = continuation
+  }
+
+  func send(_ data: Data) async throws {
+    guard channel.isActive else {
+      throw AppError.channelFailed(reason: "The forwarded connection closed.")
+    }
+    var buffer = channel.allocator.buffer(capacity: data.count)
+    buffer.writeBytes(data)
+    do {
+      try await channel.writeAndFlush(buffer)
+    } catch {
+      throw AppError.channelFailed(reason: NIOSSHTransport.readableReason(for: error))
+    }
+  }
+
+  /// Not awaited. See `NIOExecStream.close()`.
+  func close() async {
+    continuation.finish()
+    guard channel.isActive else { return }
+    channel.close(promise: nil)
   }
 }
 

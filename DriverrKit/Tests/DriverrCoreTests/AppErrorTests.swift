@@ -42,6 +42,17 @@ struct AppErrorTests {
     #expect(error != AppError.authenticationFailed(host: "tailnet"))
   }
 
+  /// A refused connection and a host that forbids forwarding look the same to the client.
+  @Test("an unreachable port names the host and the port, and covers forwarding refused")
+  func portUnreachableNamesBothCauses() {
+    let error = AppError.portUnreachable(host: "workbox", port: 5173)
+    #expect(
+      error.errorDescription
+        == "Nothing on workbox accepted a connection on port 5173, or the host does not allow port forwarding."
+    )
+    #expect(error.isRetryable)
+  }
+
   @Test("a dropped connection is retryable, unlike a key mismatch")
   func disconnectionIsRetryable() {
     #expect(AppError.disconnected(reason: "timed out").isRetryable)

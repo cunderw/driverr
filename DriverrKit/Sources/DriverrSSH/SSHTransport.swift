@@ -54,6 +54,18 @@ public protocol ExecStream: Sendable {
   func close() async
 }
 
+/// One TCP connection the host made on Driverr's behalf: an SSH "direct-tcpip" channel.
+///
+/// A plain byte pipe, as `PTYChannel` is. `PortForwarder` joins one of these to each local
+/// connection it accepts.
+public protocol ForwardedChannel: AnyObject, Sendable {
+  /// Every byte the far end sent. Finishes when the far end closes; throws if the channel
+  /// failed rather than closed.
+  var output: AsyncThrowingStream<Data, any Error> { get }
+  func send(_ data: Data) async throws
+  func close() async
+}
+
 /// An SSH connection to one host.
 ///
 /// The only abstraction over swift-nio-ssh. See the layering rule in `CLAUDE.md`.
@@ -73,6 +85,14 @@ public protocol SSHTransport: Sendable {
   func execChannel(command: String) async throws -> CommandResult
   /// Starts a command and keeps both directions open. See `ExecStream`.
   func execStream(command: String) async throws -> any ExecStream
+  /// Asks the host to open a TCP connection to `port` on its own loopback, and returns it.
+  ///
+  /// The target is `localhost`, which the host resolves itself. OpenSSH then tries each
+  /// address, so a server listening only on `::1` still answers.
+  ///
+  /// - Throws: `portUnreachable` when the host refused the channel, which is how it answers
+  ///   a closed port and also a server that forbids forwarding.
+  func directTCPIP(port: Int) async throws -> any ForwardedChannel
   func disconnect() async
   /// Yields when the connection goes away without Driverr asking: the link dropped, the
   /// server went, the network changed. The error is always `disconnected` and names the

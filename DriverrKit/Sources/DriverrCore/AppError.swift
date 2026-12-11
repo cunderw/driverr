@@ -78,6 +78,11 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
   /// before sending, that the question is gone or its cursor cannot be read. Nothing was sent.
   /// See `ReplyChip.Action.cursorTo(option:)`.
   case screenQuestionChanged
+  /// A port forward to `port` on `host` was refused when it opened.
+  ///
+  /// The SSH server answers a refused connection and a server that forbids forwarding
+  /// (`AllowTcpForwarding no`) with the same channel-open failure, so the sentence names both.
+  case portUnreachable(host: String, port: Int)
   case cancelled
 
   public var errorDescription: String? {
@@ -136,6 +141,8 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
       "Opened \(place), but the agent did not start there. \(reason)"
     case .screenQuestionChanged:
       "The question on the agent's screen changed, so nothing was sent. Open \(TranscriptNotice.showScreenTitle) to check it."
+    case let .portUnreachable(host, port):
+      "Nothing on \(host) accepted a connection on port \(port), or the host does not allow port forwarding."
     case .cancelled:
       "Cancelled."
     }
@@ -169,6 +176,8 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
     case .agentDidNotStart: false
     // The same answer to a changed question is the mistake the read prevented.
     case .screenQuestionChanged: false
+    // A dev server that was still starting may be up on the next try.
+    case .portUnreachable: true
     }
   }
 }

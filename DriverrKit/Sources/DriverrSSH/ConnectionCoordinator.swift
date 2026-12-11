@@ -424,6 +424,17 @@ public actor ConnectionCoordinator {
     return try await transport.execStream(command: command)
   }
 
+  /// Starts a local listener whose connections reach `port` on the host. See `PortForwarder`.
+  ///
+  /// The caller closes it. A disconnect ends every channel it opened, and later connections
+  /// it accepts fail, because the transport refuses to open a channel with no link.
+  public func openForward(port: Int) async throws -> PortForwarder {
+    guard phase == .connected else {
+      throw AppError.notConnected(host: connectedHost?.hostname ?? "the host")
+    }
+    return try await PortForwarder.open(port: port, over: transport)
+  }
+
   public func disconnect() async {
     // Stop the watcher first, or it reports this disconnect as a loss.
     stopWatchingForClosure()
