@@ -23,9 +23,15 @@ final class PortPreviewUITests: XCTestCase {
   func testOpenShowsTheHostsPageAndItComesBackAfterTheBackground() {
     let app = connectedHostApp()
     waitFor(app, "session.pane", "Expected the seeded session on the host screen", timeout: 15)
-    // `scrollIntoReach`, not a swipe loop on `isHittable`: on `Driverr iPad` the hittability
-    // query itself failed on a row whose frame was not yet valid.
-    let row = scrollIntoReach(app, "host.portPreview")
+    // On `Driverr iPad` the row is in the tree before it is laid out, at an infinite frame.
+    // `isHittable` then fails the test outright and `scrollIntoReach` waits for it to hold
+    // still, so this reads the frame instead.
+    let row = element(app, "host.portPreview")
+    let window = app.windows.firstMatch.frame
+    for _ in 0..<8 where !(row.exists && window.contains(row.frame)) {
+      app.swipeUp()
+    }
+    XCTAssertTrue(window.contains(row.frame), "Expected Open a Port on the host screen")
     row.tap()
 
     waitFor(app, "portPreview.open", "Expected the port field's Open").tap()
