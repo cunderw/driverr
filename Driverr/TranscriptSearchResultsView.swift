@@ -71,21 +71,28 @@ struct TranscriptSearchResultsView: View {
 private struct ResultRow: View {
   let hit: TranscriptSearchHit
   let query: TranscriptSearchQuery
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
+    // At accessibility sizes one line holds a few characters, so the title and the time
+    // stack, and nothing is held to one line.
+    let isLarge = typeSize.isAccessibilitySize
     VStack(alignment: .leading, spacing: 4) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
+      let header = isLarge
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+      header {
         Text(verbatim: hit.paneTitle)
           .font(.headline)
-          .lineLimit(1)
-        Spacer(minLength: 0)
+          .lineLimit(isLarge ? nil : 1)
+        if !isLarge { Spacer(minLength: 0) }
         if let at = hit.match.timestamp {
           // Formatted once, not a live `Text(_:style:)`, which redraws every second and keeps
           // XCUITest from ever seeing the app idle.
           Text(verbatim: at.formatted(.relative(presentation: .named)))
             .font(.footnote)
             .foregroundStyle(Color.secondary)
-            .lineLimit(1)
+            .lineLimit(isLarge ? nil : 1)
         }
       }
       // `Color.primary` and `Color.secondary`, flat, because `.primary` blends toward the
@@ -94,7 +101,7 @@ private struct ResultRow: View {
       Text(verbatim: hit.location.isEmpty ? hit.hostName : "\(hit.hostName) · \(hit.location)")
         .font(.subheadline)
         .foregroundStyle(Color.secondary)
-        .lineLimit(1)
+        .lineLimit(isLarge ? nil : 1)
         .truncationMode(.middle)
       Text(snippet)
         .font(.subheadline)
