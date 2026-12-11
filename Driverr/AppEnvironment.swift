@@ -48,6 +48,12 @@ struct AppEnvironment {
   /// same system list, and two drivers could each request a card for one host.
   var blockedPaneActivities: any BlockedPaneActivityDriving
 
+  /// The blocked panes per host as the last pass saw them, for "Which agents need me?".
+  ///
+  /// `blockedPaneActivities` writes it, through `RecordingBlockedPaneActivityDriver`, so both
+  /// must be built over the same store instance.
+  var needsYou: any NeedsYouSnapshotStore
+
   /// Where the per-host Start/Stop is kept, in its own blob. See
   /// `LiveActivityPreferenceStore`.
   var liveActivityPreferences: any LiveActivityPreferenceStore
@@ -94,6 +100,10 @@ struct AppEnvironment {
   /// reads the resize choice from it.
   private static let liveSettings = UserDefaultsSettingsStore()
 
+  /// The one snapshot store the live app uses: the recording driver writes it, and the intents
+  /// read it.
+  private static let liveNeedsYou = UserDefaultsNeedsYouSnapshotStore()
+
   /// The real thing: secrets in the Keychain, hosts on disk, SSH over the network.
   static let live = AppEnvironment(
     identityStore: KeychainIdentityStore(),
@@ -127,7 +137,9 @@ struct AppEnvironment {
     lastPanes: UserDefaultsLastPaneStore(),
     backgroundRefresh: LiveBackgroundRefreshScheduler(),
     backgroundWatch: LiveBackgroundWatchScheduler(),
-    blockedPaneActivities: LiveBlockedPaneActivityDriver(),
+    blockedPaneActivities: RecordingBlockedPaneActivityDriver(
+      wrapping: LiveBlockedPaneActivityDriver(), into: liveNeedsYou),
+    needsYou: liveNeedsYou,
     liveActivityPreferences: UserDefaultsLiveActivityPreferenceStore(),
     widgetTheme: AppGroupWidgetThemeStore(),
     makeImageUpload: { coordinator, bytes, fileName in
@@ -161,7 +173,9 @@ struct AppEnvironment {
   /// The fake transport answers `uname -a` so the connect screen has something to render.
   /// Every other command returns a shell's 127, like the real one.
   static var ephemeral: AppEnvironment {
-    AppEnvironment(
+    // One instance, held by the recording driver and by `needsYou` alike.
+    let needsYou = InMemoryNeedsYouSnapshotStore()
+    return AppEnvironment(
       identityStore: InMemoryIdentityStore(),
       // Seeded together, or not at all — see `isSeedingConnection`.
       passwordStore: InMemoryPasswordStore(seeded: seededPasswords),
@@ -310,8 +324,12 @@ struct AppEnvironment {
       backgroundWatch: SilentBackgroundWatchScheduler(),
       // Silent unless the run asks for the real driver (`isLiveActivityDriven`). A Live
       // Activity outlives the process and the first request raises a consent sheet.
-      blockedPaneActivities: isLiveActivityDriven
-        ? LiveBlockedPaneActivityDriver() : SilentBlockedPaneActivityDriver(),
+      blockedPaneActivities: RecordingBlockedPaneActivityDriver(
+        wrapping: isLiveActivityDriven
+          ? LiveBlockedPaneActivityDriver() : SilentBlockedPaneActivityDriver(),
+        into: needsYou),
+      // In memory, so one run's blocked panes cannot reach the next launch.
+      needsYou: needsYou,
       // In memory, so one test's Stop cannot reach the next launch.
       liveActivityPreferences: InMemoryLiveActivityPreferenceStore(),
       // The live store, deliberately. See `widgetTheme`.
@@ -1226,6 +1244,27 @@ struct AppEnvironment {
       arguments.index(after: flag) < arguments.endIndex
     else { return nil }
     return URL(string: arguments[arguments.index(after: flag)])
+  }
+
+  /// Where `-uiTestingOpenNeedsYou <host|list>` asked this launch to go: `host` is the seeded
+  /// host, `list` the host list, and anything else asks for nothing.
+  ///
+  /// XCUITest cannot run an App Shortcut, so this hands the target to the same
+  /// `TerminalPresenter.requestNeedsYou` that `OpenNeedsYouIntent` calls. Choosing the target
+  /// from the snapshot is `NeedsYouAnswer.openTarget`, tested in `swift test`. Read from
+  /// `DriverrApp.init`, so it takes the pre-configure route a cold launch from Siri takes.
+  /// Gated and read like `launchPaneID`.
+  static var launchNeedsYouTarget: NeedsYouAnswer.OpenTarget? {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard arguments.contains("-uiTesting"),
+      let flag = arguments.firstIndex(of: "-uiTestingOpenNeedsYou"),
+      arguments.index(after: flag) < arguments.endIndex
+    else { return nil }
+    switch arguments[arguments.index(after: flag)] {
+    case "host": return .host(DriverrCore.Host.uiTestSeed.id)
+    case "list": return .hostList
+    default: return nil
+    }
   }
 
   /// Whether this launch starts with the seeded host's key trusted and its password saved.

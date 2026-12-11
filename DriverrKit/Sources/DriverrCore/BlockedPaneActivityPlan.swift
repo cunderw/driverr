@@ -28,6 +28,40 @@ public struct HostActivityObservation: Equatable, Sendable {
   /// from. See `HostSummary.machineCoreIDs`.
   public let machineCoreIDs: Set<String>
 
+  /// Each blocked pane's workspace and tab, by pane id, for `NeedsYouSnapshot`. A pane whose
+  /// workspace or tab the tree does not hold has no entry.
+  public let blockedPaneLabels: [String: PaneLabels]
+
+  /// Whether the session behind this pass has read a tree. `false` just after connect, when
+  /// the tree is empty because nothing has been read, not because nothing is blocked.
+  ///
+  /// Defaults to `false`, so a site that does not set it writes no `NeedsYouSnapshot` entry
+  /// rather than a false "nothing blocked".
+  public let hasReadTree: Bool
+
+  /// A pane's workspace and tab labels, kept apart; see `NeedsYouSnapshot.BlockedPane`.
+  public struct PaneLabels: Equatable, Sendable {
+    public let workspace: String
+    public let tab: String
+
+    public init(workspace: String, tab: String) {
+      self.workspace = workspace
+      self.tab = tab
+    }
+  }
+
+  /// `tree`'s blocked panes' labels, read as `SessionTree.location(of:)` reads them.
+  public static func blockedPaneLabels(in tree: SessionTree) -> [String: PaneLabels] {
+    var labels: [String: PaneLabels] = [:]
+    for pane in tree.blockedPanes {
+      guard let workspace = tree.workspaces.first(where: { $0.id == pane.workspaceID }),
+        let tab = workspace.tabs.first(where: { $0.id == pane.tabID })
+      else { continue }
+      labels[pane.id] = PaneLabels(workspace: workspace.label, tab: tab.label)
+    }
+    return labels
+  }
+
   public init(
     hostID: UUID,
     hostName: String,
@@ -36,7 +70,9 @@ public struct HostActivityObservation: Equatable, Sendable {
     counts: AgentStatusCounts,
     observedAt: Date,
     coreID: String? = nil,
-    machineCoreIDs: Set<String> = []
+    machineCoreIDs: Set<String> = [],
+    blockedPaneLabels: [String: PaneLabels] = [:],
+    hasReadTree: Bool = false
   ) {
     self.hostID = hostID
     self.hostName = hostName
@@ -46,6 +82,8 @@ public struct HostActivityObservation: Equatable, Sendable {
     self.observedAt = observedAt
     self.coreID = coreID
     self.machineCoreIDs = machineCoreIDs
+    self.blockedPaneLabels = blockedPaneLabels
+    self.hasReadTree = hasReadTree
   }
 }
 

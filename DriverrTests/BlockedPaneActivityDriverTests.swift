@@ -129,6 +129,8 @@ struct BlockedPaneActivityDriverTests {
     #expect(seen.isConnected)
     #expect(seen.blockedPanes.map(\.id) == ["w1:p1"])
     #expect(seen.counts == AgentStatusCounts(blocked: 1, working: 1))
+    // This pass read the tree it reports, so the Needs You snapshot takes it.
+    #expect(seen.hasReadTree)
   }
 
   /// A `BGAppRefreshTask` relaunch has no `SettingsModel`, so the runner reads the store
@@ -318,6 +320,9 @@ struct BlockedPaneActivityDriverTests {
   @Test("a launch that did not ask for Live Activities gets the silent driver")
   func theDefaultDriverIsSilent() {
     #expect(AppEnvironment.isLiveActivityDriven == false)
-    #expect(AppEnvironment.ephemeral.blockedPaneActivities is SilentBlockedPaneActivityDriver)
+    // Behind the recorder that writes the Needs You snapshot, which never reaches ActivityKit.
+    let recorder = AppEnvironment.ephemeral.blockedPaneActivities
+      as? RecordingBlockedPaneActivityDriver
+    #expect(recorder?.wrapped is SilentBlockedPaneActivityDriver)
   }
 }

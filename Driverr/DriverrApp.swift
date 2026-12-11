@@ -1,3 +1,4 @@
+import AppIntents
 import DriverrCore
 import SwiftUI
 import UserNotifications
@@ -79,6 +80,15 @@ struct DriverrApp: App {
     // must stay silent. `debug.backgroundWatch.register` reports the answer.
     watch.register()
 
+    // What the Needs You intents read. From `init`, because the system can run an intent
+    // right after a background launch with no scene and no `ContentView`. From this launch's
+    // `environment`, so the intents read the store the recording driver writes.
+    let needsYou = NeedsYouIntentDependencies(
+      snapshots: environment.needsYou,
+      hosts: environment.hostStore,
+      presenter: TerminalPresenter.shared)
+    AppDependencyManager.shared.add(dependency: needsYou)
+
     #if DEBUG
     // `-uiTestingOpen <paneID>` is requested from `init`, before any body runs, so
     // `LaunchUITests` drives the same pre-configure route a notification tap takes. The seed
@@ -94,6 +104,12 @@ struct DriverrApp: App {
     // app. It goes through the same `ActivityURLRouter` as `onOpenURL` below.
     if let url = AppEnvironment.launchOpenURL {
       ActivityURLRouter.route(url: url, to: TerminalPresenter.shared)
+    }
+
+    // `-uiTestingOpenNeedsYou <host|list>`, for the same reason: Siri can cold-launch the app.
+    // The same request `OpenNeedsYouIntent` makes.
+    if let target = AppEnvironment.launchNeedsYouTarget {
+      TerminalPresenter.shared.requestNeedsYou(target)
     }
     #endif
   }

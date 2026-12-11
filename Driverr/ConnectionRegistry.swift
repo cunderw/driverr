@@ -169,7 +169,10 @@ final class ConnectionRegistry {
         observedAt: now,
         coreID: tree.coreID,
         // What it shows, not what its core lists, because these are what `counts` include.
-        machineCoreIDs: tree.machineCoreIDs
+        machineCoreIDs: tree.machineCoreIDs,
+        blockedPaneLabels: HostActivityObservation.blockedPaneLabels(in: tree),
+        // An empty tree just after connect is not "nothing blocked"; see `NeedsYouSnapshot`.
+        hasReadTree: model.session?.hasReadATree ?? false
       )
     }
   }

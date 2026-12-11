@@ -239,7 +239,10 @@ final class BackgroundRefreshRunner {
           counts: tree.agentStatusCounts,
           observedAt: .now,
           coreID: tree.coreID,
-          machineCoreIDs: tree.machineCoreIDs
+          machineCoreIDs: tree.machineCoreIDs,
+          blockedPaneLabels: HostActivityObservation.blockedPaneLabels(in: tree),
+          // This pass read the tree it reports.
+          hasReadTree: true
         )
       ],
       scope: .oneHost(host.id),

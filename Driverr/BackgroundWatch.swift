@@ -445,7 +445,10 @@ final class BackgroundWatchRunner {
               counts: tree.agentStatusCounts,
               observedAt: Date(),
               coreID: tree.coreID,
-              machineCoreIDs: tree.machineCoreIDs
+              machineCoreIDs: tree.machineCoreIDs,
+              blockedPaneLabels: HostActivityObservation.blockedPaneLabels(in: tree),
+              // This pass read the tree it reports.
+              hasReadTree: true
             )
           ],
           scope: .oneHost(host.id),

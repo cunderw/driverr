@@ -398,13 +398,14 @@ struct ContentView: View {
       reveal(target)
     }
     // A request that arrives while the app is running. The launch case is drained by the
-    // `.task` below.
+    // `.task` below. Not before the launch restore has run: a host-list request drained first
+    // would be undone when the restore put the stored host back, so the `.task` drains it.
     //
     // `.onChange` with an unstructured `Task`, not `.task(id:)`: `drainPendingOpen` clears the
     // slot before it awaits `open`, so under `.task(id:)` it would change its own id and
     // SwiftUI would cancel it mid-handshake with the request already consumed.
     .onChange(of: terminalPresenter.pendingOpen) { _, pending in
-      guard pending != nil else { return }
+      guard pending != nil, didApplyLaunchSelection else { return }
       Task { await terminalPresenter.drainPendingOpen() }
     }
     // The switch must reach the driver even with nothing connected, because the card is on
