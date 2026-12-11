@@ -60,6 +60,10 @@ public actor FakeSSHTransport: SSHTransport {
   private var bannerStream: AsyncStream<String>?
   private var bannerSignal: AsyncStream<String>.Continuation?
   private var openChannels: [FakePTYChannel] = []
+  private var openForwards: [FakeForwardedChannel] = []
+  /// Ports a forward to is refused, as a host with nothing listening there refuses it. See
+  /// `refusePort(_:)`.
+  private var refusedPorts: Set<Int> = []
   private var openStreams: [FakeExecStream] = []
   /// Remembered from `connect` so failures name the host that refused, as
   /// `NIOSSHTransport`'s do.
@@ -385,6 +389,32 @@ public actor FakeSSHTransport: SSHTransport {
     return ending.count
   }
 
+  /// Every port a forwarded channel was opened to, in order, refused ones included.
+  public private(set) var forwardedPorts: [Int] = []
+
+  /// How many forwarded channels are open now.
+  public var openForwardCount: Int { openForwards.filter(\.isOpen).count }
+
+  /// Refuses every later forward to `port`, as a host with nothing listening there does.
+  public func refusePort(_ port: Int) {
+    refusedPorts.insert(port)
+  }
+
+  /// A forwarded channel with a web server behind it. It answers the first request it is
+  /// sent with one small page that names the port, then closes. See `FakeForwardedChannel`.
+  public func directTCPIP(port: Int) async throws -> any ForwardedChannel {
+    try requireAuthenticated()
+    forwardedPorts.append(port)
+    note()
+    if refusedPorts.contains(port) {
+      throw AppError.portUnreachable(host: connectedHost?.hostname ?? "the host", port: port)
+    }
+    let channel = FakeForwardedChannel(port: port)
+    openForwards.removeAll { !$0.isOpen }
+    openForwards.append(channel)
+    return channel
+  }
+
   public func execChannel(command: String) async throws -> CommandResult {
     try requireAuthenticated()
     // Every `HerdrControl` command comes through here, so a silent host stalls it as well
@@ -486,6 +516,9 @@ public actor FakeSSHTransport: SSHTransport {
     openChannels.removeAll()
     for stream in openStreams { await stream.close() }
     openStreams.removeAll()
+    // A forwarded connection ends with its link, as a real one does.
+    for forward in openForwards { await forward.close() }
+    openForwards.removeAll()
   }
 
   fileprivate func recordResize(_ size: TerminalSize) {
@@ -704,4 +737,74 @@ final class FakeExecStream: ExecStream, @unchecked Sendable {
     if wasOpen { await transport.recordStreamClose(command) }
   }
 }
+/// A forwarded channel with a one-page web server behind it.
+///
+/// It answers once a whole request head has arrived, so a channel opened and closed with
+/// nothing sent, as `PortForwarder`'s probe is, gets nothing. The answer carries a
+/// `Content-Length` and `Connection: close`, and the channel then ends, as a server that
+/// closes after one response does.
+final class FakeForwardedChannel: ForwardedChannel, @unchecked Sendable {
+  let output: AsyncThrowingStream<Data, any Error>
+  private let continuation: AsyncThrowingStream<Data, any Error>.Continuation
+  private let port: Int
+  private let lock = NSLock()
+  private var received = Data()
+  private var closed = false
+
+  init(port: Int) {
+    self.port = port
+    (output, continuation) = AsyncThrowingStream.makeStream(
+      of: Data.self,
+      throwing: (any Error).self
+    )
+  }
+
+  var isOpen: Bool { lock.withLock { !closed } }
+
+  /// The page every request gets. The text names the port, so a test can tell which forward
+  /// answered.
+  static func page(port: Int) -> String {
+    """
+    <!doctype html>
+    <html><head><meta charset="utf-8">\
+    <meta name="viewport" content="width=device-width, initial-scale=1">\
+    <meta name="color-scheme" content="light dark">\
+    <title>Driverr test page</title></head>\
+    <body style="font-family: -apple-system; padding: 0 16px">\
+    <h1>Driverr test page on port \(port)</h1>\
+    <p>Served by the fake host through Driverr's port forward.</p></body></html>
+    """
+  }
+
+  func send(_ data: Data) async throws {
+    let answers: Bool = try lock.withLock {
+      guard !closed else {
+        throw AppError.channelFailed(reason: "The forwarded connection closed.")
+      }
+      let hadHead = received.range(of: Data("\r\n\r\n".utf8)) != nil
+      received.append(data)
+      let hasHead = received.range(of: Data("\r\n\r\n".utf8)) != nil
+      if hasHead && !hadHead { closed = true }
+      return hasHead && !hadHead
+    }
+    guard answers else { return }
+    let body = Data(Self.page(port: port).utf8)
+    let head = """
+      HTTP/1.1 200 OK\r
+      Content-Type: text/html; charset=utf-8\r
+      Content-Length: \(body.count)\r
+      Connection: close\r
+      \r
+
+      """
+    continuation.yield(Data(head.utf8) + body)
+    continuation.finish()
+  }
+
+  func close() async {
+    lock.withLock { closed = true }
+    continuation.finish()
+  }
+}
+
 #endif

@@ -18,6 +18,8 @@ final class EmbeddedSSHServer: @unchecked Sendable {
   let hostPublicKey: NIOSSHPublicKey
   /// Real commands started and not yet finished reporting. See `stop()`.
   private let runningCommands = RunningCommandLog()
+  /// The forwarded channels this server opened, when it forwards. See `init(forwardsTCP:)`.
+  let forwards = ForwardLog()
 
   /// - Parameter executesRealCommands: run exec requests as real processes instead of the
   ///   canned `echo`/`fail` set. Off by default, because such a server can do anything.
@@ -30,6 +32,10 @@ final class EmbeddedSSHServer: @unchecked Sendable {
   /// - Parameter streamsStandardOutput: send a real command's stdout as it is written, not
   ///   all at once when it exits. For a command that answers its stdin and stays up, which
   ///   would otherwise never be heard from.
+  /// - Parameter forwardsTCP: accept "direct-tcpip" channels and connect each to its target, as
+  ///   sshd does. Off by default, when the server refuses them as an unsupported type. A
+  ///   target that refuses the connect fails the channel's open, as OpenSSH does, and a target
+  ///   that closes sends EOF and leaves the channel open, as OpenSSH does.
   init(
     username: String,
     password: String,
@@ -37,7 +43,8 @@ final class EmbeddedSSHServer: @unchecked Sendable {
     executesRealCommands: Bool = false,
     truncatesStandardInputAfter: Int? = nil,
     environment: [String: String]? = nil,
-    streamsStandardOutput: Bool = false
+    streamsStandardOutput: Bool = false,
+    forwardsTCP: Bool = false
   ) async throws {
     // A write to the stdin of a command that has exited raises SIGPIPE, which kills the test
     // process. `head -c N` exits as soon as it has N bytes, so this happens in every upload
@@ -53,6 +60,7 @@ final class EmbeddedSSHServer: @unchecked Sendable {
     let ptyRequests = PseudoTerminalRequestLog()
     self.ptyRequests = ptyRequests
     let runningCommands = self.runningCommands
+    let forwards = self.forwards
     let hostKey = NIOSSHPrivateKey(ed25519Key: .init())
     hostPublicKey = hostKey.publicKey
 
@@ -74,6 +82,9 @@ final class EmbeddedSSHServer: @unchecked Sendable {
               ),
               allocator: channel.allocator,
               inboundChildChannelInitializer: { childChannel, channelType in
+                if forwardsTCP, case .directTCPIP(let target) = channelType {
+                  return Self.forward(childChannel, to: target, log: forwards)
+                }
                 guard channelType == .session else {
                   return childChannel.eventLoop.makeFailedFuture(
                     EmbeddedServerError.unsupportedChannelType
@@ -129,6 +140,26 @@ final class EmbeddedSSHServer: @unchecked Sendable {
     }
     try? await channel.close().get()
     try? await group.shutdownGracefully()
+  }
+
+  /// Connects a "direct-tcpip" channel to its target and glues the two together. A failed
+  /// connect fails the returned future, which NIOSSH sends as a refused open.
+  private static func forward(
+    _ childChannel: Channel,
+    to target: SSHChannelType.DirectTCPIP,
+    log: ForwardLog
+  ) -> EventLoopFuture<Void> {
+    log.requested(target.targetHost)
+    return ClientBootstrap(group: childChannel.eventLoop)
+      .channelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
+      .connect(host: target.targetHost, port: target.targetPort)
+      .flatMapThrowing { outbound in
+        let (sshSide, tcpSide) = GlueHandler.matchedPair()
+        try childChannel.pipeline.syncOperations.addHandlers([ForwardedDataCodec(), sshSide])
+        try outbound.pipeline.syncOperations.addHandler(tcpSide)
+        log.didOpen()
+        childChannel.closeFuture.whenComplete { _ in log.didClose() }
+      }
   }
 
   private static let brokenPipeGuard: Void = {
@@ -477,4 +508,124 @@ final class RunningCommandLog: @unchecked Sendable {
   func begin() { lock.withLock { count += 1 } }
   func finish() { lock.withLock { count = max(0, count - 1) } }
   var isIdle: Bool { lock.withLock { count == 0 } }
+}
+
+/// The forwarded channels an `EmbeddedSSHServer` opened. See `init(forwardsTCP:)`.
+final class ForwardLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var targets: [String] = []
+  private var openedCount = 0
+  private var closedCount = 0
+
+  func requested(_ host: String) { lock.withLock { targets.append(host) } }
+  func didOpen() { lock.withLock { openedCount += 1 } }
+  func didClose() { lock.withLock { closedCount += 1 } }
+
+  /// Every target host a client asked for, refused ones included.
+  var requestedHosts: [String] { lock.withLock { targets } }
+  /// How many forwarded channels opened, ever.
+  var opened: Int { lock.withLock { openedCount } }
+  /// How many are open now.
+  var live: Int { lock.withLock { openedCount - closedCount } }
+}
+
+/// `SSHChannelData` to `ByteBuffer` and back, for a forwarded channel. With half-closure on,
+/// so the client's EOF reaches the target as EOF.
+private final class ForwardedDataCodec: ChannelDuplexHandler {
+  typealias InboundIn = SSHChannelData
+  typealias InboundOut = ByteBuffer
+  typealias OutboundIn = ByteBuffer
+  typealias OutboundOut = SSHChannelData
+
+  func handlerAdded(context: ChannelHandlerContext) {
+    let channel = context.channel
+    channel.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).whenFailure { _ in
+      channel.close(promise: nil)
+    }
+  }
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    let channelData = unwrapInboundIn(data)
+    guard case .byteBuffer(let bytes) = channelData.data, channelData.type == .channel else {
+      return
+    }
+    context.fireChannelRead(wrapInboundOut(bytes))
+  }
+
+  func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+    let bytes = unwrapOutboundIn(data)
+    context.write(
+      wrapOutboundOut(SSHChannelData(type: .channel, data: .byteBuffer(bytes))), promise: promise)
+  }
+}
+
+/// Joins two channels on one event loop, after swift-nio-ssh's `NIOSSHServer` example
+/// (`GlueHandler.swift`): bytes read on one are written to the other, EOF passes through as
+/// EOF, and a close closes both.
+private final class GlueHandler: ChannelDuplexHandler {
+  typealias InboundIn = NIOAny
+  typealias OutboundIn = NIOAny
+  typealias OutboundOut = NIOAny
+
+  private var partner: GlueHandler?
+  private var context: ChannelHandlerContext?
+  private var pendingRead = false
+
+  static func matchedPair() -> (GlueHandler, GlueHandler) {
+    let first = GlueHandler()
+    let second = GlueHandler()
+    first.partner = second
+    second.partner = first
+    return (first, second)
+  }
+
+  func handlerAdded(context: ChannelHandlerContext) {
+    self.context = context
+    if context.channel.isWritable { partner?.partnerBecameWritable() }
+  }
+
+  func handlerRemoved(context: ChannelHandlerContext) {
+    self.context = nil
+    partner = nil
+  }
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    partner?.context?.write(data, promise: nil)
+  }
+
+  func channelReadComplete(context: ChannelHandlerContext) {
+    partner?.context?.flush()
+  }
+
+  func channelInactive(context: ChannelHandlerContext) {
+    partner?.context?.close(promise: nil)
+  }
+
+  func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+    if let event = event as? ChannelEvent, case .inputClosed = event {
+      partner?.context?.close(mode: .output, promise: nil)
+    }
+  }
+
+  func errorCaught(context: ChannelHandlerContext, error: any Error) {
+    partner?.context?.close(promise: nil)
+  }
+
+  func channelWritabilityChanged(context: ChannelHandlerContext) {
+    if context.channel.isWritable { partner?.partnerBecameWritable() }
+  }
+
+  func read(context: ChannelHandlerContext) {
+    if let partner, partner.context?.channel.isWritable ?? false {
+      context.read()
+    } else {
+      pendingRead = true
+    }
+  }
+
+  private func partnerBecameWritable() {
+    guard pendingRead else { return }
+    pendingRead = false
+    context?.read()
+  }
 }

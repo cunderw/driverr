@@ -1,0 +1,392 @@
+import DriverrCore
+import Foundation
+import NIOCore
+import NIOPosix
+import Testing
+@testable import DriverrSSH
+
+/// A port forward over a real SSH server: `NIOSSHTransport.directTCPIP` and `PortForwarder`.
+///
+/// The server is `EmbeddedSSHServer` with `forwardsTCP`, so its forwards behave as OpenSSH's
+/// do: a refused target fails the open, and a target that closes sends EOF. Every wait has a
+/// deadline that fails the test, because a relay that never ends would otherwise hang it.
+@Suite("Port forwarding", .timeLimit(.minutes(1)))
+struct PortForwardTests {
+  private static let username = "carson"
+  private static let password = "hunter2"
+
+  /// A connected transport on a forwarding server, torn down after `body`.
+  private func withForwardingServer(
+    _ body: (EmbeddedSSHServer, NIOSSHTransport) async throws -> Void
+  ) async throws {
+    let server = try await EmbeddedSSHServer(
+      username: Self.username, password: Self.password, forwardsTCP: true)
+    let transport = NIOSSHTransport()
+    do {
+      let host = DriverrCore.Host(
+        name: "embedded", hostname: "127.0.0.1", port: server.port, username: Self.username)
+      try await transport.connect(to: host, hostKeyValidator: TrustingValidator())
+      try await transport.authenticate(.password(Self.password))
+      try await body(server, transport)
+    } catch {
+      await transport.disconnect()
+      await server.stop()
+      throw error
+    }
+    await transport.disconnect()
+    await server.stop()
+  }
+
+  @Test("a forwarded channel carries bytes both ways and asks the host for localhost")
+  func directTCPIPRoundTrips() async throws {
+    let target = try await TCPTarget.start(.echo)
+    try await withForwardingServer { server, transport in
+      let channel = try await transport.directTCPIP(port: target.port)
+      try await channel.send(Data("ping".utf8))
+      let echoed = try await within(.seconds(5)) {
+        var received = Data()
+        for try await chunk in channel.output {
+          received.append(chunk)
+          if received.count >= 4 { break }
+        }
+        return received
+      }
+      #expect(String(decoding: echoed, as: UTF8.self) == "ping")
+      #expect(server.forwards.requestedHosts == ["localhost"])
+      await channel.close()
+    }
+    await target.stop()
+  }
+
+  @Test("two clients of one forwarder each get their own channel and their own bytes")
+  func twoClientsAreIndependent() async throws {
+    let target = try await TCPTarget.start(.echo)
+    try await withForwardingServer { server, transport in
+      let forwarder = try await PortForwarder.open(port: target.port, over: transport)
+      #expect(forwarder.localURL.absoluteString == "http://127.0.0.1:\(forwarder.localPort)/")
+      async let first = exchange("first client", port: forwarder.localPort, closesAfter: true)
+      async let second = exchange("second", port: forwarder.localPort, closesAfter: true)
+      let (one, two) = try await (first, second)
+      #expect(one == "first client")
+      #expect(two == "second")
+      // The probe, then one channel per client.
+      #expect(server.forwards.opened == 3)
+      #expect(server.forwards.requestedHosts == ["localhost", "localhost", "localhost"])
+      await forwarder.close()
+    }
+    await target.stop()
+  }
+
+  @Test("a target that answers and closes reaches the client whole, then as a close")
+  func aClosingTargetEndsTheClient() async throws {
+    let target = try await TCPTarget.start(.greetAndClose("HTTP/1.1 200 OK\r\n\r\nhello"))
+    try await withForwardingServer { _, transport in
+      let forwarder = try await PortForwarder.open(port: target.port, over: transport)
+      let client = try await TCPClient.connect(port: forwarder.localPort)
+      // Reads to the end: a missing close is a timeout, not a pass.
+      let received = try await within(.seconds(5)) { try await client.readToEnd() }
+      #expect(received == "HTTP/1.1 200 OK\r\n\r\nhello")
+      await forwarder.close()
+    }
+    await target.stop()
+  }
+
+  @Test("a port nothing listens on is refused when the forwarder opens, naming the port")
+  func aDeadPortIsRefusedAtOpen() async throws {
+    let deadPort = try await TCPTarget.unusedPort()
+    try await withForwardingServer { server, transport in
+      await #expect(throws: AppError.portUnreachable(host: "127.0.0.1", port: deadPort)) {
+        _ = try await PortForwarder.open(port: deadPort, over: transport)
+      }
+      #expect(server.forwards.opened == 0)
+      // The link survives a refused forward.
+      let result = try await transport.execChannel(command: "echo still up")
+      #expect(result.standardOutput == "still up\n")
+    }
+  }
+
+  @Test("closing the forwarder refuses new clients and closes every forwarded channel")
+  func closeEndsEverything() async throws {
+    let target = try await TCPTarget.start(.echo)
+    try await withForwardingServer { server, transport in
+      let forwarder = try await PortForwarder.open(port: target.port, over: transport)
+      // A client that stays connected, so close has something live to end.
+      let client = try await TCPClient.connect(port: forwarder.localPort)
+      try await client.write("hold")
+      #expect(try await within(.seconds(5)) { try await client.read(count: 4) } == "hold")
+      #expect(server.forwards.live == 1)
+
+      await forwarder.close()
+      #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
+      try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
+      await #expect(throws: (any Error).self) {
+        _ = try await TCPClient.connect(port: forwarder.localPort)
+      }
+      // Twice is harmless.
+      await forwarder.close()
+    }
+    await target.stop()
+  }
+
+  @Test("a disconnect ends a live client with a close")
+  func aDisconnectEndsTheClient() async throws {
+    let target = try await TCPTarget.start(.echo)
+    try await withForwardingServer { _, transport in
+      let forwarder = try await PortForwarder.open(port: target.port, over: transport)
+      let client = try await TCPClient.connect(port: forwarder.localPort)
+      try await client.write("up")
+      #expect(try await within(.seconds(5)) { try await client.read(count: 2) } == "up")
+
+      await transport.disconnect()
+      #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
+      await forwarder.close()
+    }
+    await target.stop()
+  }
+
+  @Test("a forward on the fake answers a request with the canned page through a real listener")
+  func theFakeServesAPage() async throws {
+    let transport = FakeSSHTransport()
+    try await transport.connect(
+      to: DriverrCore.Host(name: "fake", hostname: "workbox", username: "carson"),
+      hostKeyValidator: TrustingValidator())
+    try await transport.authenticate(.password("x"))
+    let forwarder = try await PortForwarder.open(port: 5173, over: transport)
+    let client = try await TCPClient.connect(port: forwarder.localPort)
+    try await client.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    let response = try await within(.seconds(5)) { try await client.readToEnd() }
+    #expect(response.hasPrefix("HTTP/1.1 200 OK\r\n"))
+    #expect(response.contains("Driverr test page on port 5173"))
+    // The probe, then the client's channel.
+    #expect(await transport.forwardedPorts == [5173, 5173])
+    await forwarder.close()
+    #expect(await transport.openForwardCount == 0)
+  }
+
+  @Test("a refused port on the fake throws portUnreachable and opens no listener")
+  func theFakeRefusesAPort() async throws {
+    let transport = FakeSSHTransport()
+    try await transport.connect(
+      to: DriverrCore.Host(name: "fake", hostname: "workbox", username: "carson"),
+      hostKeyValidator: TrustingValidator())
+    try await transport.authenticate(.password("x"))
+    await transport.refusePort(8080)
+    await #expect(throws: AppError.portUnreachable(host: "workbox", port: 8080)) {
+      _ = try await PortForwarder.open(port: 8080, over: transport)
+    }
+  }
+
+  @Test("a forwarder over the fake reports a refusal that comes after it opened")
+  func aLaterRefusalIsReported() async throws {
+    let transport = FakeSSHTransport()
+    try await transport.connect(
+      to: DriverrCore.Host(name: "fake", hostname: "workbox", username: "carson"),
+      hostKeyValidator: TrustingValidator())
+    try await transport.authenticate(.password("x"))
+    let forwarder = try await PortForwarder.open(port: 3000, over: transport)
+    // The dev server stops.
+    await transport.refusePort(3000)
+    let client = try await TCPClient.connect(port: forwarder.localPort)
+    #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
+    let failure = try await within(.seconds(5)) {
+      var iterator = forwarder.failures.makeAsyncIterator()
+      return await iterator.next()
+    }
+    #expect(failure == .portUnreachable(host: "workbox", port: 3000))
+    await forwarder.close()
+  }
+}
+
+// MARK: - Helpers
+
+private struct TrustingValidator: HostKeyValidator {
+  func validate(_ key: SSHHostKey, for host: DriverrCore.Host) async -> HostKeyDecision { .trust }
+}
+
+private struct Timeout: Error, CustomStringConvertible {
+  let description: String
+}
+
+/// Runs `body`, or throws when `limit` passes first.
+private func within<T: Sendable>(
+  _ limit: Duration,
+  _ body: @escaping @Sendable () async throws -> T
+) async throws -> T {
+  try await withThrowingTaskGroup(of: T.self) { group in
+    group.addTask { try await body() }
+    group.addTask {
+      try await Task.sleep(for: limit)
+      throw Timeout(description: "nothing within \(limit)")
+    }
+    let result = try await group.next()!
+    group.cancelAll()
+    return result
+  }
+}
+
+/// Polls `condition` and fails the test when it does not hold within five seconds.
+private func waitUntil(
+  _ what: String,
+  _ condition: @Sendable () -> Bool
+) async throws {
+  let deadline = ContinuousClock.now + .seconds(5)
+  while ContinuousClock.now < deadline {
+    if condition() { return }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  if condition() { return }
+  Issue.record("Timed out waiting until \(what)")
+  throw Timeout(description: what)
+}
+
+/// Writes `text` through the forwarder and reads the same number of bytes back.
+private func exchange(_ text: String, port: Int, closesAfter: Bool) async throws -> String {
+  let client = try await TCPClient.connect(port: port)
+  try await client.write(text)
+  let answer = try await within(.seconds(5)) { try await client.read(count: text.utf8.count) }
+  if closesAfter { await client.close() }
+  return answer
+}
+
+/// A plain TCP server on the loopback: the dev server a forward reaches.
+private final class TCPTarget: Sendable {
+  enum Behaviour: Sendable {
+    /// Writes back whatever it reads.
+    case echo
+    /// Writes the text as soon as a client connects, then closes.
+    case greetAndClose(String)
+  }
+
+  let port: Int
+  private let channel: any Channel
+
+  private init(port: Int, channel: any Channel) {
+    self.port = port
+    self.channel = channel
+  }
+
+  static func start(_ behaviour: Behaviour) async throws -> TCPTarget {
+    let channel = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+      .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+      .childChannelInitializer { child in
+        child.eventLoop.makeCompletedFuture {
+          try child.pipeline.syncOperations.addHandler(TargetHandler(behaviour: behaviour))
+        }
+      }
+      .bind(host: "127.0.0.1", port: 0).get()
+    return TCPTarget(port: channel.localAddress!.port!, channel: channel)
+  }
+
+  /// A port that was free a moment ago and has nothing listening on it now.
+  static func unusedPort() async throws -> Int {
+    let target = try await start(.echo)
+    await target.stop()
+    return target.port
+  }
+
+  func stop() async {
+    try? await channel.close().get()
+  }
+}
+
+private final class TargetHandler: ChannelInboundHandler {
+  typealias InboundIn = ByteBuffer
+  typealias OutboundOut = ByteBuffer
+
+  private let behaviour: TCPTarget.Behaviour
+
+  init(behaviour: TCPTarget.Behaviour) {
+    self.behaviour = behaviour
+  }
+
+  func channelActive(context: ChannelHandlerContext) {
+    if case .greetAndClose(let text) = behaviour {
+      let channel = context.channel
+      var buffer = channel.allocator.buffer(capacity: text.utf8.count)
+      buffer.writeString(text)
+      channel.writeAndFlush(buffer).whenComplete { _ in channel.close(promise: nil) }
+    }
+    context.fireChannelActive()
+  }
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    guard case .echo = behaviour else { return }
+    context.writeAndFlush(data, promise: nil)
+  }
+}
+
+/// A client of the forwarder's listener, as a web view would be.
+///
+/// Read by one caller at a time, which every test here is. That makes the unchecked
+/// conformance sound.
+private final class TCPClient: @unchecked Sendable {
+  private let channel: any Channel
+  private var iterator: AsyncStream<Data>.Iterator
+
+  private init(channel: any Channel, received: AsyncStream<Data>) {
+    self.channel = channel
+    iterator = received.makeAsyncIterator()
+  }
+
+  static func connect(port: Int) async throws -> TCPClient {
+    let (received, sink) = AsyncStream.makeStream(of: Data.self)
+    let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+      .channelInitializer { channel in
+        channel.eventLoop.makeCompletedFuture {
+          try channel.pipeline.syncOperations.addHandler(ClientReadHandler(sink: sink))
+        }
+      }
+      .connect(host: "127.0.0.1", port: port).get()
+    return TCPClient(channel: channel, received: received)
+  }
+
+  func write(_ text: String) async throws {
+    try await channel.writeAndFlush(ByteBuffer(string: text))
+  }
+
+  /// Reads until `count` bytes have arrived.
+  func read(count: Int) async throws -> String {
+    await read(until: { $0.count >= count })
+  }
+
+  /// Reads until the server closes, and answers everything read since the last read.
+  func readToEnd() async throws -> String {
+    await read(until: { _ in false })
+  }
+
+  func close() async {
+    try? await channel.close().get()
+  }
+
+  private func read(until done: (Data) -> Bool) async -> String {
+    var received = Data()
+    while !done(received), let chunk = await iterator.next() {
+      received.append(chunk)
+    }
+    return String(decoding: received, as: UTF8.self)
+  }
+}
+
+private final class ClientReadHandler: ChannelInboundHandler {
+  typealias InboundIn = ByteBuffer
+
+  private let sink: AsyncStream<Data>.Continuation
+
+  init(sink: AsyncStream<Data>.Continuation) {
+    self.sink = sink
+  }
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    sink.yield(Data(unwrapInboundIn(data).readableBytesView))
+  }
+
+  func channelInactive(context: ChannelHandlerContext) {
+    sink.finish()
+    context.fireChannelInactive()
+  }
+
+  func errorCaught(context: ChannelHandlerContext, error: any Error) {
+    sink.finish()
+    context.close(promise: nil)
+  }
+}
