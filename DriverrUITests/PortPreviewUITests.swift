@@ -25,16 +25,25 @@ final class PortPreviewUITests: XCTestCase {
     // The port as a launch argument, which outranks what an earlier run or look remembered.
     let app = connectedHostApp(["-portPreview.lastPort", "3000"])
     waitFor(app, "session.pane", "Expected the seeded session on the host screen", timeout: 15)
-    // On `Driverr iPad` the row is in the tree before it is laid out, at an infinite frame.
-    // `isHittable` then fails the test outright and `scrollIntoReach` waits for it to hold
-    // still, so this reads the frame instead.
+    // On `Driverr iPad` the row can be in the tree at an infinite frame before it is laid out,
+    // and can leave the tree between two reads. `isHittable`, `frame` and `tap()` each fail
+    // the test outright on such a row, and `scrollIntoReach` waits for it to hold still. So
+    // this reads a snapshot, which throws instead, taps the point it read, and tries again
+    // until the sheet opens.
     let row = element(app, "host.portPreview")
     let window = app.windows.firstMatch.frame
-    for _ in 0..<8 where !(row.exists && window.contains(row.frame)) {
-      app.swipeUp()
+    var opened = false
+    for _ in 0..<8 where !opened {
+      if let frame = (try? row.snapshot())?.frame, window.contains(frame) {
+        app.coordinate(withNormalizedOffset: .zero)
+          .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+          .tap()
+        opened = element(app, "portPreview.open").waitForExistence(timeout: 5)
+      } else {
+        app.swipeUp()
+      }
     }
-    XCTAssertTrue(window.contains(row.frame), "Expected Open a Port on the host screen")
-    row.tap()
+    XCTAssertTrue(opened, "Expected Open a Port to open the sheet")
 
     waitFor(app, "portPreview.open", "Expected the port field's Open").tap()
     waitFor(app, "portPreview.web", "Expected the page", timeout: 15)
