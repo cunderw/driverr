@@ -693,4 +693,37 @@ struct FakeTranscriptHostTests {
 
     #expect(transcript.window.stoppedShort)
   }
+
+  /// The search command, answered from the fixture's own records, in the host's format.
+  @Test("the fixture answers the search with its speech, keyed to the turns the reader reads")
+  func answersTheSearch() async throws {
+    let host = FakeTranscriptHost(
+      sessionID: sessionID,
+      turns: [
+        .init(speaker: .human, text: "Two panes claim FOCUS. Fix it.", secondsAgo: 600),
+        .init(speaker: .tools([ToolCall(name: "Grep", target: "claim focus")]), secondsAgo: 500),
+        .init(speaker: .assistant, text: "Two panes claim focus after a close.", secondsAgo: 240),
+      ]
+    )
+    let reader = TranscriptReader(run: host.run)
+    let source = try #require(try await reader.resolve(for: pane(session: sessionID)).source)
+    let gone = TranscriptFile(path: "/home/carson/gone.jsonl", sizeInBytes: 0, age: nil)
+    let query = try #require(TranscriptSearchQuery("claim focus"))
+
+    let answer = try await reader.search(query, in: [gone, source.file])
+
+    #expect(answer.missing == [0])
+    #expect(answer.looked == [1])
+    // The person and the agent; the tool call's input is not speech.
+    #expect(answer.matches.map(\.speechRecordsAfter) == [2, 0])
+    #expect(answer.matches.first?.snippet.text == "Two panes claim FOCUS. Fix it.")
+    #expect(answer.matches.allSatisfy { $0.timestamp != nil && $0.fileIndex == 1 })
+    // Each record id names a turn the reader reads, so a result can be found in the chat.
+    let turns = try await reader.read(source.file, turns: 10).turns.map(\.id)
+    for match in answer.matches {
+      #expect(
+        turns.contains { $0 == match.recordID || $0.hasPrefix(match.recordID + "#") },
+        "\(match.recordID) is not a turn in \(turns)")
+    }
+  }
 }

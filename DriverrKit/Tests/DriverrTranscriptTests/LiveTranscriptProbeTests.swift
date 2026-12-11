@@ -190,6 +190,59 @@ struct LiveTranscriptProbeTests {
     }
   }
 
+  /// `TranscriptCommands.searchCommand` against a real session file, with a word taken from
+  /// a turn the reader reads. The newest match must name a turn on that page, which checks
+  /// that the `awk` took the record's own `uuid`. Prints counts only.
+  @Test("search: a word from a real turn is found, and its record id names a turn")
+  func searchFindsARealTurn() async throws {
+    let directory = try #require(Self.probeDirectory(), "no Claude sessions on this machine")
+    let reader = TranscriptReader(run: Self.localRunner)
+    let pane = Pane(
+      id: "probe", tabID: "t", workspaceID: "w", title: "probe",
+      agent: Agent(name: "Claude", kind: "claude", status: .idle), directory: directory)
+    guard let source = try await reader.resolve(for: pane).source else {
+      print("[live] \(directory) did not resolve to one file")
+      return
+    }
+    let page = try await reader.read(source.file, turns: 40)
+    // The longest plain ASCII word of a spoken turn: long enough to be rare, and free of
+    // anything the JSON escapes.
+    let words = page.turns.reversed().compactMap { turn -> String? in
+      guard case .human(let text) = turn.speech else {
+        if case .assistant(let text) = turn.speech { return Self.longestWord(in: text) }
+        return nil
+      }
+      return Self.longestWord(in: text)
+    }
+    guard let word = words.first, let query = TranscriptSearchQuery(word) else {
+      print("[live] no spoken word to search for on the page")
+      return
+    }
+
+    let start = Date()
+    let answer = try await reader.search(query, in: [source.file])
+    let elapsed = Date().timeIntervalSince(start)
+    print(
+      "[live] search: \(answer.matches.count) matches in a \(source.file.sizeInBytes) B file, "
+        + "\(String(format: "%.2f", elapsed)) s")
+
+    #expect(answer.looked == [0])
+    #expect(!answer.matches.isEmpty)
+    #expect(answer.matches.allSatisfy { $0.timestamp != nil })
+    let ids = page.turns.map(\.id)
+    let newest = try #require(answer.matches.last)
+    #expect(
+      ids.contains { $0 == newest.recordID || $0.hasPrefix(newest.recordID + "#") },
+      "the newest match's record id names no turn on the page")
+  }
+
+  private static func longestWord(in text: String) -> String? {
+    text.split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0.isNumber)) })
+      .map(String.init)
+      .filter { $0.count >= 6 }
+      .max { $0.count < $1.count }
+  }
+
   // MARK: - Codex rollouts
 
   /// `TranscriptCommands.codexListCommand()` against this machine's `~/.codex/sessions`, and a

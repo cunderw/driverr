@@ -556,6 +556,12 @@ public struct FakeTranscriptHost: Sendable {
   public var run: CommandRunner {
     { command in
       let now = Date()
+      // **The search first.** It names rollout and session files, so every branch below that
+      // keys on a filename would answer it as a page. Keyed on its environment variable,
+      // which nothing else carries.
+      if command.contains(TranscriptCommands.searchVariable + "=") {
+        return ok(searchAnswer(for: command, asOf: now))
+      }
       // **Codex first.** The Codex listing carries `date +%s` and the Codex read carries
       // `tail -c` and `wc -c`. Keyed on the rollout root and the file path, which no Claude
       // command contains.
@@ -875,6 +881,206 @@ public struct FakeTranscriptHost: Sendable {
     """
     {"timestamp":"\(at)","type":"event_msg","payload":{"type":"item_completed",    "item":{"type":"\(type)","id":"\(id)",    "content":[{"type":"\(blockType)","text":"\(quoted(text))"}]}}}
     """
+  }
+
+  // MARK: - The search
+
+  /// What `TranscriptCommands.searchCommand` prints for this host's files, in its order.
+  ///
+  /// The query and the paths are read back out of the command. A path this host does not
+  /// serve is `missing`, as on a real host. The matching is `searchProgram`'s, ported line
+  /// for line in `searchMatch(in:query:)`, over the same records `page(for:asOf:)` serves.
+  private func searchAnswer(for command: String, asOf now: Date) -> String {
+    guard let query = Self.shellWord(after: TranscriptCommands.searchVariable + "=", in: command)
+    else { return "" }
+    let folded = Array(TranscriptSearchQuery.folded(query).utf8)
+    var out: [String] = []
+    for (index, path) in Self.searchCalls(in: command) {
+      let lines: [String]
+      if let session = sessions.first(where: { "\(directory)/\($0.fileName)" == path }) {
+        lines = records(of: session, asOf: now, bound: nil)
+          .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+      } else if let rollout = codexSessions.first(where: { $0.path == path }) {
+        lines = codexRecords(of: rollout, asOf: now)
+          .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+      } else {
+        out.append("!\(index)\t\(TranscriptSearchAnswer.missingWord)")
+        continue
+      }
+      out.append("!\(index)\t\(TranscriptSearchAnswer.lookedWord)")
+      var speech = 0
+      var found: [(id: String, at: String, position: Int, cut: SearchCut)] = []
+      for line in lines {
+        guard let kind = Self.speechKind(of: line) else { continue }
+        speech += 1
+        guard let cut = Self.searchMatch(in: line, kind: kind, query: folded) else { continue }
+        let id = Self.firstValue(of: kind == .codex ? #""id":""# : #""uuid":""#, in: line) ?? "?"
+        let at = Self.firstValue(of: #""timestamp":""#, in: line) ?? "?"
+        found.append((id, at, speech, cut))
+      }
+      for hit in found.suffix(TranscriptCommands.searchMatchesPerFile) {
+        out.append(
+          [
+            "\(index)", hit.id, hit.at, "\(speech - hit.position)",
+            hit.cut.isCutBefore ? "1" : "0", hit.cut.isCutAfter ? "1" : "0", hit.cut.snippet,
+          ].joined(separator: "\t"))
+      }
+    }
+    return out.isEmpty ? "" : out.joined(separator: "\n") + "\n"
+  }
+
+  /// The kinds of speech record `searchProgram` reads, by the same raw-byte tests.
+  private enum SpeechKind { case codex, user, assistant }
+
+  private static func speechKind(of line: String) -> SpeechKind? {
+    if line.contains(#""type":"item_completed""#),
+      line.contains(#""type":"UserMessage""#) || line.contains(#""type":"AgentMessage""#)
+    {
+      return .codex
+    }
+    let injected = line.contains(#""isMeta":true"#) || line.contains(#""isSidechain":true"#)
+    if line.contains(#""type":"user""#), !injected, !line.contains(#""toolUseResult":"#),
+      !line.contains(#""tool_use_id":"#)
+    {
+      return .user
+    }
+    if line.contains(#""type":"assistant""#), !injected { return .assistant }
+    return nil
+  }
+
+  /// A snippet as the host cuts one: still escaped, and whether it was cut at each end.
+  private struct SearchCut {
+    let snippet: String
+    let isCutBefore: Bool
+    let isCutAfter: Bool
+  }
+
+  /// `searchProgram`'s `look`, over bytes: the first text value of `kind` that holds the
+  /// folded, escaped query, cut around it on escape boundaries.
+  private static func searchMatch(in line: String, kind: SpeechKind, query: [UInt8]) -> SearchCut? {
+    let bytes = Array(line.utf8)
+    let lower = bytes.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
+    let keys: [String] =
+      switch kind {
+      case .codex: [#""text":""#]
+      case .user: [#""content":""#, #""text":""#]
+      case .assistant: [#""type":"text","text":""#]
+      }
+    for key in keys.map({ Array($0.utf8) }) {
+      var from = 0
+      while let at = firstIndex(of: key, in: lower, from: from) {
+        let start = at + key.count
+        guard let end = stringEnd(in: bytes, from: start) else { break }
+        let body = Array(bytes[start..<end])
+        if let k = firstIndex(of: query, in: Array(lower[start..<end]), from: 0) {
+          let a = escapeBoundary(in: body, atOrAfter: max(0, k - TranscriptCommands.snippetBytesBefore))
+          let wantedEnd = k + query.count + TranscriptCommands.snippetBytesAfter
+          let z = wantedEnd >= body.count ? body.count : escapeBoundary(in: body, atOrAfter: wantedEnd)
+          return SearchCut(
+            snippet: String(decoding: body[a..<max(a, z)], as: UTF8.self),
+            isCutBefore: a > 0, isCutAfter: z < body.count)
+        }
+        from = end
+      }
+    }
+    return nil
+  }
+
+  private static func firstIndex(of needle: [UInt8], in haystack: [UInt8], from: Int) -> Int? {
+    guard !needle.isEmpty, haystack.count >= needle.count, from <= haystack.count - needle.count
+    else { return nil }
+    for i in from...(haystack.count - needle.count) where haystack[i..<i + needle.count].elementsEqual(needle) {
+      return i
+    }
+    return nil
+  }
+
+  /// The closing quote of the string whose body starts at `start`, honouring `\`.
+  private static func stringEnd(in bytes: [UInt8], from start: Int) -> Int? {
+    var i = start
+    while i < bytes.count {
+      if bytes[i] == UInt8(ascii: "\\") { i += 2; continue }
+      if bytes[i] == UInt8(ascii: "\"") { return i }
+      i += 1
+    }
+    return nil
+  }
+
+  /// The first offset at or after `target` that is not inside an escape sequence.
+  private static func escapeBoundary(in body: [UInt8], atOrAfter target: Int) -> Int {
+    var j = 0
+    while j < target {
+      if body[j] == UInt8(ascii: "\\") {
+        j += (j + 1 < body.count && body[j + 1] == UInt8(ascii: "u")) ? 6 : 2
+      } else {
+        j += 1
+      }
+    }
+    return min(j, body.count)
+  }
+
+  /// The value of the line's first `"key":"…"`, as `awk`'s `match` finds it.
+  private static func firstValue(of key: String, in line: String) -> String? {
+    guard let range = line.range(of: key) else { return nil }
+    let rest = line[range.upperBound...]
+    guard let close = rest.firstIndex(of: "\"") else { return nil }
+    return String(rest[..<close])
+  }
+
+  /// Each `driverr_search <index> <path>` call in a search command, in order.
+  private static func searchCalls(in command: String) -> [(Int, String)] {
+    var calls: [(Int, String)] = []
+    var rest = command[...]
+    let marker = "driverr_search "
+    while let range = rest.range(of: marker) {
+      rest = rest[range.upperBound...]
+      let digits = rest.prefix { $0.isNumber }
+      guard let index = Int(digits) else { continue }
+      let afterIndex = rest.dropFirst(digits.count).drop { $0 == " " }
+      guard let path = shellWord(in: afterIndex) else { continue }
+      calls.append((index, path))
+    }
+    return calls
+  }
+
+  /// The shell word right after `prefix` in `command`, unquoted.
+  private static func shellWord(after prefix: String, in command: String) -> String? {
+    guard let range = command.range(of: prefix) else { return nil }
+    return shellWord(in: command[range.upperBound...])
+  }
+
+  /// One shell word, as `shellQuoted` writes them: bare, or single-quoted with `'\''` for a
+  /// quote.
+  private static func shellWord(in text: Substring) -> String? {
+    var word = ""
+    var index = text.startIndex
+    var sawAny = false
+    while index < text.endIndex {
+      let character = text[index]
+      if character == "'" {
+        sawAny = true
+        index = text.index(after: index)
+        while index < text.endIndex, text[index] != "'" {
+          word.append(text[index])
+          index = text.index(after: index)
+        }
+        if index < text.endIndex { index = text.index(after: index) }
+      } else if character == "\\" {
+        sawAny = true
+        index = text.index(after: index)
+        if index < text.endIndex {
+          word.append(text[index])
+          index = text.index(after: index)
+        }
+      } else if character == " " || character == ";" {
+        break
+      } else {
+        sawAny = true
+        word.append(character)
+        index = text.index(after: index)
+      }
+    }
+    return sawAny ? word : nil
   }
 
   private func ok(_ output: String) -> CommandResult {
