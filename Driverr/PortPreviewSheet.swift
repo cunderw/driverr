@@ -155,8 +155,10 @@ struct PortPreviewSheet: View {
         }
         // A `String`, not a localized key, which would print the port as "3,000".
         .navigationTitle(model.openPort.map { "Port " + String($0) } ?? "Port")
-        // The bar takes the sheet's own colour, as the port field's does. On iPad the page
-        // drew a darker band under it.
+        // The bar takes the sheet's own colour, as the port field's does. On iPad nothing
+        // was drawn behind the bar, so the dimmed screen under the sheet showed through as a
+        // darker band. The background runs under the bar, and the bar draws none of its own.
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
