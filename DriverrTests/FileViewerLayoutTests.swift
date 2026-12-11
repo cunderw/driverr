@@ -51,11 +51,15 @@ struct FileViewerLayoutTests {
     // Far enough down that opening at the top would not show it.
     #expect(focus == 69...71)
     guard case .loaded(let excerpt) = model.state else { return }
-    expectOnScreen(model: model, focus: focus, lineCount: excerpt.lines.count, isPad: isPad)
+    let longest = excerpt.lines.max { $0.count < $1.count } ?? ""
+    expectOnScreen(
+      model: model, focus: focus, lineCount: excerpt.lines.count, longest: longest, isPad: isPad)
   }
 
   /// The synchronous half: `RunLoop` cannot be pumped from an `async` context.
-  private func expectOnScreen(model: FileViewerModel, focus: ClosedRange<Int>, lineCount: Int, isPad: Bool) {
+  private func expectOnScreen(
+    model: FileViewerModel, focus: ClosedRange<Int>, lineCount: Int, longest: String, isPad: Bool
+  ) {
     let window = HostedProbe.window(
       FileViewerSheet(model: model, settings: .default), size: isPad ? HostedProbe.pad : HostedProbe.phone)
     defer { withExtendedLifetime(window) {} }
@@ -89,5 +93,15 @@ struct FileViewerLayoutTests {
     #expect(focusBottom <= visibleBottom, "The last edited line is below the visible part. \(facts)")
     // Leading, so a long line does not move the view sideways.
     #expect(scroll.contentOffset.x <= -scroll.adjustedContentInset.left + 0.5, "Scrolled sideways. \(facts)")
+    // Wide enough to scroll the longest line into view. A lazy stack sizes to the rows it has
+    // built, so a width taken from the rows near the edit stops a sideways scroll short.
+    let settings = TerminalSettings.default
+    let face =
+      settings.font.systemFontName.flatMap { UIFont(name: $0, size: settings.fontSize) }
+      ?? .monospacedSystemFont(ofSize: settings.fontSize, weight: .regular)
+    let longestWidth = (longest as NSString).size(withAttributes: [.font: face]).width
+    #expect(
+      scroll.contentSize.width >= longestWidth,
+      "The content is \(scroll.contentSize.width) pt wide; the longest line alone is \(longestWidth) pt. \(facts)")
   }
 }
