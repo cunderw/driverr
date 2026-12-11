@@ -230,13 +230,21 @@ struct FileLinesView: View {
   @State private var position = ScrollPosition(idType: Int.self)
   /// The visible width, so a short line's band still reaches the right edge.
   @State private var viewportWidth: CGFloat = 0
+  /// The longest line's row, measured once from a hidden copy.
+  ///
+  /// **Every row is this wide, not `maxWidth: .infinity`.** A lazy stack takes the width of
+  /// the rows it has built, which near the edit are short: the content stopped 25 pt past
+  /// the screen and a long line could not be scrolled into view. The longest line is picked
+  /// by character count, which is its width in a monospaced face.
+  @State private var longestRowWidth: CGFloat = 0
 
   var body: some View {
     let digits = String(lines.count).count
+    let rowWidth = max(viewportWidth, longestRowWidth)
     ScrollView([.vertical, .horizontal]) {
       LazyVStack(alignment: .leading, spacing: 0) {
         ForEach(lines.indices, id: \.self) { index in
-          row(number: index + 1, text: lines[index], digits: digits)
+          row(number: index + 1, text: lines[index], digits: digits, width: rowWidth)
             .id(index + 1)
         }
       }
@@ -245,6 +253,14 @@ struct FileLinesView: View {
     }
     .scrollPosition($position)
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
+    .background(alignment: .topLeading) {
+      rowContent(
+        number: lines.count, text: lines.max { $0.count < $1.count } ?? "", digits: digits
+      )
+      .hidden()
+      .accessibilityHidden(true)
+      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { longestRowWidth = $0 }
+    }
     .onAppear {
       guard let focus else { return }
       // Unwrapped: an Optional id compiles and matches nothing.
@@ -252,8 +268,19 @@ struct FileLinesView: View {
     }
   }
 
-  private func row(number: Int, text: String, digits: Int) -> some View {
+  private func row(number: Int, text: String, digits: Int, width: CGFloat) -> some View {
     let isFocused = focus?.contains(number) == true
+    return rowContent(number: number, text: text, digits: digits)
+      .frame(minWidth: width, alignment: .leading)
+      .background(isFocused ? highlight : Color.clear)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(FileViewerCopy.lineLabel(number, text))
+      .accessibilityValue(isFocused ? FileViewerCopy.editedLine : "")
+      .accessibilityIdentifier("file.viewer.line.\(number)")
+  }
+
+  /// A row at its own width: the number, the line, the margins.
+  private func rowContent(number: Int, text: String, digits: Int) -> some View {
     let shownNumber = String(repeating: " ", count: max(0, digits - String(number).count)) + String(number)
     return HStack(alignment: .firstTextBaseline, spacing: 12) {
       Text(shownNumber)
@@ -268,13 +295,5 @@ struct FileLinesView: View {
     // 16, the notice's and the bar's margin, so the gutter lines up with both.
     .padding(.horizontal, 16)
     .padding(.vertical, 1)
-    // Every row as wide as the widest, so a short edited row keeps its band after a sideways
-    // scroll; never narrower than the screen.
-    .frame(minWidth: viewportWidth, maxWidth: .infinity, alignment: .leading)
-    .background(isFocused ? highlight : Color.clear)
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(FileViewerCopy.lineLabel(number, text))
-    .accessibilityValue(isFocused ? FileViewerCopy.editedLine : "")
-    .accessibilityIdentifier("file.viewer.line.\(number)")
   }
 }
