@@ -61,7 +61,7 @@ struct TranscriptMarkdownView: View {
       TranscriptCodeBlock(code: code, lineLimit: lineLimit, contentWidth: contentWidth)
     case .diff(let diff):
       TranscriptDiffCard(
-        diff: diff, lineLimit: lineLimit, contentWidth: contentWidth, onOpen: openDiff?(diff))
+        diff: diff, lineLimit: lineLimit, contentWidth: contentWidth, onOpen: nil)
     }
   }
 
