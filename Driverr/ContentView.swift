@@ -143,6 +143,9 @@ struct ContentView: View {
   @State private var terminalPresenter = TerminalPresenter.shared
   /// Every host's connection, for the life of the process. See `ConnectionRegistry`.
   @State private var connections = ConnectionRegistry()
+  /// The host list's transcript search. See `hostListScreen`.
+  @State private var transcriptSearch = TranscriptSearchModel()
+  @State private var transcriptQuery = ""
   @State private var isShowingSettings = false
   /// The host a delete gesture has asked about, not yet confirmed. At the root, because the
   /// confirmation is presented here and must outlive the row it removes.
@@ -769,10 +772,17 @@ struct ContentView: View {
 
   /// The list, its title and its toolbar: the sidebar on iPad, the stack's root on the phone.
   /// One definition, so a toolbar control cannot reach only one device.
+  ///
+  /// **The transcript search lives here**, not on the host screen: it covers every connected
+  /// host, this is the one screen that lists them all on both devices, and on iPad it is the
+  /// sidebar, which stays beside the pane a result opens. It starts on submit. Its results
+  /// replace the list until the field is cleared. See `TranscriptSearchModel`.
   @ViewBuilder
   private var hostListScreen: some View {
     Group {
-      if let model {
+      if transcriptSearch.phase != .idle {
+        TranscriptSearchResultsView(phase: transcriptSearch.phase) { openSearchResult($0) }
+      } else if let model {
         hostList(model)
       } else {
         ProgressView()
@@ -781,6 +791,11 @@ struct ContentView: View {
     // "Hosts", not "Driverr": the app's name says nothing the reader does not know.
     .navigationTitle("Hosts")
     .navigationBarTitleDisplayMode(.large)
+    .searchable(text: $transcriptQuery, prompt: TranscriptSearchCopy.prompt)
+    .onSubmit(of: .search) { submitTranscriptSearch() }
+    .onChange(of: transcriptQuery) { _, query in
+      if query.isEmpty { transcriptSearch.clear() }
+    }
     .toolbar {
       // Two controls. Keys and Settings share an overflow menu, because neither is why the
       // user came here, but Keys has no other way in.
@@ -818,6 +833,28 @@ struct ContentView: View {
         .accessibilityIdentifier("hosts.add")
       }
     }
+  }
+
+  // MARK: - The transcript search
+
+  /// Searches every connected host's agent panes for the field's text.
+  private func submitTranscriptSearch() {
+    let inputs = TranscriptSearchModel.inputs(from: connections, hosts: model?.hosts ?? [])
+    transcriptSearch.submit(
+      transcriptQuery, hosts: inputs.hosts, unconnectedHosts: inputs.unconnected)
+  }
+
+  /// A result opens its pane on the chat, as Reply does, through the pane switcher's
+  /// cross-host pick, which does nothing for a host whose link has gone since.
+  ///
+  /// `show(.chat)` records chat for the pane, as any switch does (`PaneSurfaceMemory`). The
+  /// composer is not focused: the reader came to read.
+  private func openSearchResult(_ hit: TranscriptSearchHit) {
+    terminalPresenter.present(hostID: hit.hostID, paneID: hit.paneID)
+    guard let scene = terminalPresenter.request?.scene, scene.host.id == hit.hostID,
+      scene.current == .pane(id: hit.paneID), scene.hasChatSurface(for: scene.current)
+    else { return }
+    scene.show(.chat)
   }
 
   // MARK: - Hardware keys
