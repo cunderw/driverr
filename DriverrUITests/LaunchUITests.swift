@@ -189,6 +189,65 @@ final class LaunchUITests: XCTestCase {
     )
   }
 
+  /// "Open Needs You" with one blocked host lands on that host's screen, whose first section
+  /// is Needs You, and pushes no pane over it.
+  ///
+  /// `-uiTestingOpenNeedsYou host` makes the request `OpenNeedsYouIntent` makes, from
+  /// `DriverrApp.init`, as a cold launch from Siri does. XCUITest cannot run an App Shortcut.
+  /// `-uiTestingLastPane w1:p1` is what makes this able to fail: the `.host` route resumes
+  /// that pane once connected, and this route must not.
+  func testOpenNeedsYouOnOneHostLandsOnItsNeedsYouSection() {
+    let app = XCUIApplication()
+    app.launchArguments += [
+      "-uiTesting", "-uiTestingSeedHost", "-uiTestingConnected",
+      "-uiTestingLastPane", "w1:p1",
+      "-uiTestingOpenNeedsYou", "host",
+    ]
+    app.launch()
+
+    waitFor(
+      app,
+      "session.needsYou",
+      "Expected Open Needs You to land on the seeded host's Needs You section",
+      timeout: 30
+    )
+    // A resume arrives after the connect, so absence is waited out, not sampled once.
+    XCTAssertFalse(
+      app.descendants(matching: .any).matching(identifier: "pane.chat").firstMatch
+        .waitForExistence(timeout: 5),
+      "Open Needs You pushed the remembered pane over the list.\nTree was:\n"
+        + app.debugDescription
+    )
+  }
+
+  /// "Open Needs You" with blocked panes on several hosts, or none, lands on the host list,
+  /// even when the launch would otherwise restore a host.
+  ///
+  /// Two launches, as `testRelaunchingRestoresTheSelectedHost`: the first leaves a host
+  /// selected, and the second restores it. Without the restore the list is where every launch
+  /// starts, and this would pass with the route deleted. On iPad the list is always beside the
+  /// detail column, so the claim is the host screen's absence.
+  func testOpenNeedsYouOnTheListLeavesTheRestoredHost() {
+    let app = XCUIApplication()
+    app.launchArguments += ["-uiTesting", "-uiTestingSeedHost"]
+    app.launch()
+
+    waitFor(app, "hosts.row", "Expected a launch without the flag to start on the host list")
+      .tap()
+    waitFor(app, "connect.disconnected", "Expected the seeded host's screen before relaunching")
+
+    app.terminate()
+    app.launchArguments += ["-uiTestingRestoreSelection", "-uiTestingOpenNeedsYou", "list"]
+    app.launch()
+
+    waitFor(app, "hosts.row", "Expected Open Needs You to land on the host list", timeout: 15)
+    XCTAssertFalse(
+      app.descendants(matching: .any).matching(identifier: "connect.disconnected").firstMatch
+        .waitForExistence(timeout: 5),
+      "Open Needs You left the restored host's screen up.\nTree was:\n" + app.debugDescription
+    )
+  }
+
   /// Waits for absence. XCUITest sees through a push, and a single `exists` samples a
   /// hierarchy mid-transition.
   private func requireGone(

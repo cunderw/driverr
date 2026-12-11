@@ -318,6 +318,9 @@ struct BlockedPaneActivityDriverTests {
   @Test("a launch that did not ask for Live Activities gets the silent driver")
   func theDefaultDriverIsSilent() {
     #expect(AppEnvironment.isLiveActivityDriven == false)
-    #expect(AppEnvironment.ephemeral.blockedPaneActivities is SilentBlockedPaneActivityDriver)
+    // Behind the recorder that writes the Needs You snapshot, which never reaches ActivityKit.
+    let recorder = AppEnvironment.ephemeral.blockedPaneActivities
+      as? RecordingBlockedPaneActivityDriver
+    #expect(recorder?.wrapped is SilentBlockedPaneActivityDriver)
   }
 }

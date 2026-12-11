@@ -54,9 +54,10 @@ final class TerminalPresenter {
   @ObservationIgnored private var hostStore: (any HostStore)?
   @ObservationIgnored private var connections: ConnectionRegistry?
   @ObservationIgnored private var environment: AppEnvironment?
-  /// Sets which host's screen sits under the pane scene. A closure, because the selection
-  /// belongs to `ContentView`, and a copy here would be a second source of truth.
-  @ObservationIgnored private var select: (@MainActor (DriverrCore.Host.ID) -> Void)?
+  /// Sets which host's screen sits under the pane scene, or `nil` for the host list. A
+  /// closure, because the selection belongs to `ContentView`, and a copy here would be a
+  /// second source of truth.
+  @ObservationIgnored private var select: (@MainActor (DriverrCore.Host.ID?) -> Void)?
 
   /// Hands `open` the stores it resolves a host id against. Idempotent. Call it from a
   /// `.task`, not a `body`, because it writes state.
@@ -64,7 +65,7 @@ final class TerminalPresenter {
     hostStore: any HostStore,
     connections: ConnectionRegistry,
     environment: AppEnvironment,
-    select: @escaping @MainActor (DriverrCore.Host.ID) -> Void
+    select: @escaping @MainActor (DriverrCore.Host.ID?) -> Void
   ) {
     self.hostStore = hostStore
     self.connections = connections
@@ -193,12 +194,55 @@ final class TerminalPresenter {
     return request.host.id == hostID
   }
 
+  // MARK: - Open Needs You
+
+  /// "Open Needs You": the one blocked host's screen, whose first section lists its blocked
+  /// panes, or the host list.
+  ///
+  /// - Before `configure`, the request is held for `drainPendingOpen`, in the one slot.
+  /// - It dismisses any scene, then selects. Never `resumeRememberedPane`, which would push a
+  ///   pane over the list the reader asked for. It connects nothing: `HostDetailView` connects
+  ///   on appearance as it does for a tap, and the host list connects nothing.
+  /// - A host the store no longer holds lands on the host list, which is still Needs You.
+  ///
+  /// The hosts are read before the dismissal, so nothing on screen moves until the target is
+  /// known. See `open(hostID:intent:)` for why the dismissal comes before the selection.
+  func openNeedsYou(_ target: NeedsYouAnswer.OpenTarget) async {
+    guard let hostStore else {
+      pendingOpen = PendingOpen(needsYou: target)
+      return
+    }
+    var selection: DriverrCore.Host.ID?
+    if case .host(let hostID) = target,
+      let hosts = try? await hostStore.hosts(),
+      hosts.contains(where: { $0.id == hostID })
+    {
+      selection = hostID
+    }
+    dismiss()
+    select?(selection)
+  }
+
+  /// The same, from anywhere, at any time: "Open Needs You" and `-uiTestingOpenNeedsYou`.
+  /// Synchronous, like `requestOpen`, and `drainPendingOpen` does the work.
+  func requestNeedsYou(_ target: NeedsYouAnswer.OpenTarget) {
+    pendingOpen = PendingOpen(needsYou: target)
+  }
+
   // MARK: - A request that arrives before configure
 
   /// What was asked for before there was anything to resolve it against.
+  ///
+  /// One slot for every kind of request, so the last one asked for wins whatever it was.
   struct PendingOpen: Equatable {
-    let hostID: DriverrCore.Host.ID
-    let intent: Intent
+    /// What the request opens. A host-list request names no host, so it is its own case
+    /// rather than a placeholder id.
+    enum Destination: Equatable {
+      case host(DriverrCore.Host.ID, Intent)
+      case needsYou(NeedsYouAnswer.OpenTarget)
+    }
+
+    let destination: Destination
 
     /// What a request asks to be shown once its host resolves. `.host` is an intent, not a
     /// second pending slot, so the last-request-wins rule covers it.
@@ -212,8 +256,11 @@ final class TerminalPresenter {
     }
 
     init(hostID: DriverrCore.Host.ID, intent: Intent) {
-      self.hostID = hostID
-      self.intent = intent
+      destination = .host(hostID, intent)
+    }
+
+    init(needsYou target: NeedsYouAnswer.OpenTarget) {
+      destination = .needsYou(target)
     }
 
     /// A pane id, or `nil` for the plain shell.
@@ -255,7 +302,10 @@ final class TerminalPresenter {
   func drainPendingOpen() async {
     guard hostStore != nil, let pending = pendingOpen else { return }
     pendingOpen = nil
-    await open(hostID: pending.hostID, intent: pending.intent)
+    switch pending.destination {
+    case .host(let hostID, let intent): await open(hostID: hostID, intent: intent)
+    case .needsYou(let target): await openNeedsYou(target)
+    }
   }
 
   /// The plain shell on a host.

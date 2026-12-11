@@ -1005,6 +1005,88 @@ struct TerminalPresenterTests {
     )
   }
 
+  // MARK: - Open Needs You
+
+  /// "Open Needs You" lands on the host's screen, whose first section is Needs You. A
+  /// remembered pane must not be pushed over it, as the `.host` route would.
+  @Test("Needs You on one host selects it, ends the scene and resumes no remembered pane")
+  func needsYouOnAHostSelectsIt() async throws {
+    let presenter = TerminalPresenter()
+    let selection = Selection()
+    configured(
+      presenter,
+      environment(
+        hosts: [host, other], knowingThePassword: true,
+        lastPanes: [host.id: record("w1:p1", "term_w1p1")]),
+      selection: selection
+    )
+    presenter.present(host: other, model: model(for: other), pane: pane("w1:p1"))
+    let standing = try #require(presenter.request)
+
+    await presenter.openNeedsYou(.host(host.id))
+
+    #expect(presenter.request == nil, "a pane scene stood over the Needs You list")
+    #expect(standing.scene.isClosed)
+    #expect(selection.id == host.id)
+  }
+
+  @Test("Needs You on the host list ends the scene and clears the selection")
+  func needsYouOnTheListClearsTheSelection() async throws {
+    let presenter = TerminalPresenter()
+    let selection = Selection()
+    configured(
+      presenter,
+      environment(hosts: [host], knowingThePassword: true),
+      selection: selection
+    )
+    selection.id = host.id
+    presenter.present(host: host, model: model(for: host), pane: pane("w1:p1"))
+
+    await presenter.openNeedsYou(.hostList)
+
+    #expect(presenter.request == nil)
+    #expect(selection.id == nil, "the list was asked for and a host screen stayed up")
+  }
+
+  /// The snapshot can name a host deleted since. The list is still the Needs You answer.
+  @Test("Needs You on a host the store no longer holds lands on the host list")
+  func needsYouOnAGoneHostLandsOnTheList() async {
+    let presenter = TerminalPresenter()
+    let selection = Selection()
+    configured(
+      presenter,
+      environment(hosts: [host], knowingThePassword: true),
+      selection: selection
+    )
+    selection.id = host.id
+
+    await presenter.openNeedsYou(.host(other.id))
+
+    #expect(selection.id == nil)
+  }
+
+  /// Siri can cold-launch the app, so the request arrives before `ContentView` configures.
+  @Test("a Needs You request before configure is held in the one slot and drained")
+  func aNeedsYouRequestBeforeConfigureIsDrained() async {
+    let presenter = TerminalPresenter()
+    let selection = Selection()
+
+    presenter.requestOpen(hostID: other.id, paneID: "w1:p1")
+    presenter.requestNeedsYou(.host(host.id))
+    #expect(presenter.pendingOpen == .init(needsYou: .host(host.id)), "the last request did not win")
+
+    configured(
+      presenter,
+      environment(hosts: [host, other], knowingThePassword: true),
+      selection: selection
+    )
+    await presenter.drainPendingOpen()
+
+    #expect(presenter.pendingOpen == nil)
+    #expect(presenter.request == nil)
+    #expect(selection.id == host.id, "the held Needs You request was dropped")
+  }
+
   // MARK: - A request that arrives before configure
 
   /// A caller from outside the view tree, such as a notification tap, can arrive before
