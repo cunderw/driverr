@@ -739,6 +739,7 @@ final class FakeExecStream: ExecStream, @unchecked Sendable {
     if wasOpen { await transport.recordStreamClose(command) }
   }
 }
+
 /// A forwarded channel with a one-page web server behind it.
 ///
 /// It answers once a whole request head has arrived, so a channel opened and closed with

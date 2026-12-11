@@ -22,6 +22,14 @@ final class PortPreviewModel {
     case failed(AppError)
   }
 
+  /// What went wrong behind a page that is up, and whether Reload can help.
+  struct Notice: Equatable {
+    let text: String
+    /// `false` while the link is down: a Reload cannot reach the host, so the text says the
+    /// way back instead.
+    let offersReload: Bool
+  }
+
   let hostName: String
   /// What the port field holds.
   var portText: String {
@@ -36,8 +44,8 @@ final class PortPreviewModel {
   /// Bumped by Reload, so the web view loads `page` again even when it has not changed.
   private(set) var reloadCount = 0
   /// What went wrong behind a page that is up: a connection the host refused, the link
-  /// dropping, or a reopen that failed. Shown over the page with Reload.
-  private(set) var notice: AppError?
+  /// dropping, or a reopen that failed. Shown over the page.
+  private(set) var notice: Notice?
   /// The port the page is from, once one has opened.
   private(set) var openPort: Int?
 
@@ -48,7 +56,7 @@ final class PortPreviewModel {
   /// The path and query of the last page the web view finished, so a reopen lands there.
   @ObservationIgnored private var visitedPath = "/"
   /// Set by `close()`. Nothing opens after it.
-  @ObservationIgnored private var isClosed = false
+  private(set) var isClosed = false
   /// Counts opens, so one that a close or a newer open overtook throws its forwarder away.
   @ObservationIgnored private var openCount = 0
 
@@ -92,7 +100,7 @@ final class PortPreviewModel {
       phase = .choosingPort
     } catch {
       guard !isClosed else { return }
-      phase = .failed(Self.appError(error))
+      phase = .failed(appError(error))
     }
   }
 
@@ -106,9 +114,12 @@ final class PortPreviewModel {
       page = URL(string: visitedPath, relativeTo: url)?.absoluteURL ?? url
     } catch AppError.cancelled {
       // Overtaken, as in `open()`. Whatever overtook it says what it needs to.
+    } catch AppError.notConnected {
+      guard !isClosed else { return }
+      notice = linkDownNotice
     } catch {
       guard !isClosed else { return }
-      notice = Self.appError(error)
+      notice = problem(appError(error))
     }
   }
 
@@ -128,10 +139,20 @@ final class PortPreviewModel {
     await closeForward()
   }
 
-  /// Closes the forward and says why over the page, for the link going down.
-  func linkLost(_ error: AppError) async {
+  /// Closes the forward and says the way back over the page, for the link going down.
+  ///
+  /// Nothing reconnects a host while this sheet is up: only a terminal scene does that. So the
+  /// notice sends the reader to the host screen, and offers no Reload.
+  func linkLost() async {
     await closeForward()
-    if phase == .showing { notice = error }
+    if phase == .showing { notice = linkDownNotice }
+  }
+
+  /// The notice for a link that is down.
+  private var linkDownNotice: Notice {
+    Notice(
+      text: "Driverr lost the connection to \(hostName). Tap Done, then reconnect.",
+      offersReload: false)
   }
 
   /// Closes the forward for good, for the sheet going away.
@@ -179,12 +200,22 @@ final class PortPreviewModel {
     failureWatch = Task { [weak self] in
       for await failure in forwarder.failures {
         guard let self, self.forwarder === forwarder else { return }
-        self.notice = failure
+        self.notice = self.problem(self.appError(failure))
       }
     }
   }
 
-  private static func appError(_ error: any Error) -> AppError {
-    (error as? AppError) ?? .channelFailed(reason: "The port could not be opened.")
+  /// The error to show, naming the host the way this sheet does. The transport names it by
+  /// its address, and the sheet's footer by the name in the host list.
+  private func appError(_ error: any Error) -> AppError {
+    switch error as? AppError {
+    case .portUnreachable(_, let port): .portUnreachable(host: hostName, port: port)
+    case let error?: error
+    case nil: .channelFailed(reason: "The port could not be opened.")
+    }
+  }
+
+  private func problem(_ error: AppError) -> Notice {
+    Notice(text: error.errorDescription ?? "The page could not be reached.", offersReload: true)
   }
 }

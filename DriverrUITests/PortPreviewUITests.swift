@@ -12,7 +12,8 @@ import XCTest
 /// presentation from the detail column need the running app.
 ///
 /// One test, so one launch. It types no port: the remembered port outlives the launch, so a
-/// typed one would change what the next run's field holds.
+/// typed one would change what the next run's field holds. It passes the port it expects as a
+/// launch argument, so a port remembered by another run cannot change the field.
 @MainActor
 final class PortPreviewUITests: XCTestCase {
   override func setUp() {
@@ -21,7 +22,8 @@ final class PortPreviewUITests: XCTestCase {
   }
 
   func testOpenShowsTheHostsPageAndItComesBackAfterTheBackground() {
-    let app = connectedHostApp()
+    // The port as a launch argument, which outranks what an earlier run or look remembered.
+    let app = connectedHostApp(["-portPreview.lastPort", "3000"])
     waitFor(app, "session.pane", "Expected the seeded session on the host screen", timeout: 15)
     // On `Driverr iPad` the row is in the tree before it is laid out, at an infinite frame.
     // `isHittable` then fails the test outright and `scrollIntoReach` waits for it to hold

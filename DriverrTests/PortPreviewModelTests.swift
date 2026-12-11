@@ -1,6 +1,7 @@
 import DriverrCore
 import DriverrSSH
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -10,7 +11,7 @@ import WebKit
 /// The port preview's web view, loading a page through a real `PortForwarder` over the fake
 /// transport.
 @MainActor
-@Suite("Port preview")
+@Suite("Port preview", .timeLimit(.minutes(1)))
 struct PortPreviewModelTests {
   /// A connected fake transport, as the app's `-uiTesting` launch has.
   private func connectedTransport() async throws -> FakeSSHTransport {
@@ -55,11 +56,11 @@ struct PortPreviewModelTests {
 extension PortPreviewModelTests {
   /// A model whose forwards open over `transport`, and the ports it remembered.
   private func model(
-    over transport: FakeSSHTransport, port: Int = 3000
+    over transport: FakeSSHTransport, port: Int = 3000, hostName: String = "workbox"
   ) -> (PortPreviewModel, RememberedPorts) {
     let remembered = RememberedPorts()
     let model = PortPreviewModel(
-      hostName: "workbox",
+      hostName: hostName,
       port: port,
       openForward: { try await PortForwarder.open(port: $0, over: transport) },
       remember: { remembered.ports.append($0) }
@@ -158,20 +159,68 @@ extension PortPreviewModelTests {
     await model.close()
   }
 
-  @Test("a lost link closes the forward and says so over the page; Reload opens a new one")
-  func aLostLinkShowsANoticeAndReloadRecovers() async throws {
+  @Test("a lost link closes the forward and says the way back, with no Reload")
+  func aLostLinkSaysTheWayBack() async throws {
     let transport = try await connectedTransport()
-    let (model, _) = model(over: transport)
+    let (model, _) = model(over: transport, hostName: "Desk")
     await model.open()
-    let loss = AppError.disconnected(reason: "workbox is no longer reachable.")
-    await model.linkLost(loss)
-    #expect(model.notice == loss)
+    await model.linkLost()
+    #expect(
+      model.notice
+        == .init(
+          text: "Driverr lost the connection to Desk. Tap Done, then reconnect.",
+          offersReload: false))
     #expect(!model.isForwarding)
 
-    await model.reload()
+    // The link coming back opens a new forward and clears the notice.
+    await model.reopen()
     #expect(model.isForwarding)
     #expect(model.notice == nil)
     await model.close()
+  }
+
+  @Test("a reopen with the host not connected says the way back, with no Reload")
+  func aReopenWithNoLinkSaysTheWayBack() async throws {
+    let transport = try await connectedTransport()
+    var linked = true
+    let model = PortPreviewModel(
+      hostName: "Desk",
+      port: 3000,
+      openForward: { port in
+        guard linked else { throw AppError.notConnected(host: "Desk") }
+        return try await PortForwarder.open(port: port, over: transport)
+      }
+    )
+    await model.open()
+    await model.suspend()
+    linked = false
+    await model.reopen()
+    #expect(model.notice?.offersReload == false)
+    #expect(model.notice?.text.contains("Tap Done, then reconnect.") == true)
+    await model.close()
+  }
+
+  @Test("Cancel during the first open ends it with no forward and no error")
+  func aCloseDuringOpenLeavesNothingOpen() async throws {
+    let transport = try await connectedTransport()
+    let gate = OpenGate()
+    let model = PortPreviewModel(
+      hostName: "workbox",
+      port: 3000,
+      openForward: { port in
+        await gate.wait()
+        return try await PortForwarder.open(port: port, over: transport)
+      }
+    )
+    let opening = Task { await model.open() }
+    await gate.waitUntilHeld()
+    await model.close()
+    await gate.release()
+    await opening.value
+    #expect(!model.isForwarding)
+    #expect(model.notice == nil)
+    if case .failed = model.phase { Issue.record("A close during the open showed an error") }
+    #expect(await transport.openForwardCount == 0)
   }
 
   @Test("the background landing during the first open leaves the port field with no error")
@@ -200,12 +249,14 @@ extension PortPreviewModelTests {
   @Test("a reopen the host refuses leaves the page with the reason")
   func aRefusedReopenShowsANotice() async throws {
     let transport = try await connectedTransport()
-    let (model, _) = model(over: transport)
+    let (model, _) = model(over: transport, hostName: "Desk")
     await model.open()
     await model.suspend()
     await transport.refusePort(3000)
     await model.reopen()
-    #expect(model.notice == .portUnreachable(host: "workbox", port: 3000))
+    // Named as the host list names it, not by the address the transport used.
+    let refusal = AppError.portUnreachable(host: "Desk", port: 3000)
+    #expect(model.notice == .init(text: refusal.errorDescription!, offersReload: true))
     #expect(model.phase == .showing)
   }
 }
@@ -301,5 +352,71 @@ private actor OpenGate {
   func release() {
     held?.resume()
     held = nil
+  }
+}
+
+/// The sheet in a real window, for the wiring between its lifetime and the model's.
+@MainActor
+@Suite("Port preview sheet lifetime", .timeLimit(.minutes(1)))
+struct PortPreviewSheetLifetimeTests {
+  @Test("a size-class change with the page up keeps the forward open")
+  func aSizeClassChangeKeepsTheForward() async throws {
+    let (model, harness, window) = try await shownPage()
+    harness.isRegularWidth = true
+    // A close runs in a `Task` from `onDisappear`, so give it turns to land in.
+    for _ in 0..<30 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    await Task.yield()
+    #expect(!model.isClosed)
+    #expect(model.isForwarding)
+    harness.isShown = false
+    await waitUntil("the sheet going closes the model") { model.isClosed }
+    withExtendedLifetime(window) {}
+  }
+
+  @Test("the sheet going away closes the forward")
+  func theSheetGoingClosesTheForward() async throws {
+    let (model, harness, window) = try await shownPage()
+    harness.isShown = false
+    await waitUntil("the sheet going closes the model") { model.isClosed }
+    await waitUntil("the forward closes") { !model.isForwarding }
+    withExtendedLifetime(window) {}
+  }
+
+  private func shownPage() async throws -> (PortPreviewModel, SheetHarness, UIWindow) {
+    let transport = FakeSSHTransport()
+    try await transport.connect(
+      to: DriverrCore.Host(name: "fake", hostname: "workbox", username: "carson"),
+      hostKeyValidator: TrustAll())
+    try await transport.authenticate(.password("x"))
+    let model = PortPreviewModel(
+      hostName: "workbox",
+      port: 3000,
+      openForward: { try await PortForwarder.open(port: $0, over: transport) }
+    )
+    let harness = SheetHarness()
+    let window = HostedProbe.window(
+      SheetHarnessView(harness: harness, model: model), size: HostedProbe.pad)
+    await model.open()
+    #expect(model.phase == .showing)
+    return (model, harness, window)
+  }
+}
+
+@MainActor
+@Observable
+private final class SheetHarness {
+  var isRegularWidth = false
+  var isShown = true
+}
+
+private struct SheetHarnessView: View {
+  let harness: SheetHarness
+  let model: PortPreviewModel
+
+  var body: some View {
+    if harness.isShown {
+      PortPreviewSheet(
+        model: model, connectionPhase: { .connected }, isRegularWidth: harness.isRegularWidth)
+    }
   }
 }

@@ -148,6 +148,9 @@ public final class PortForwarder: Sendable {
       return
     }
 
+    // Each direction buffers in an unbounded `AsyncStream`, so there is no backpressure: a
+    // fast sender and a slow reader grow memory. Accepted for a dev server's pages.
+    //
     // Whichever direction ends first ends the connection. A server that closes after its
     // answer ends it from the far side; a client that hangs up ends it from this one.
     await withTaskGroup(of: Void.self) { group in

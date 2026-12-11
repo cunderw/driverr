@@ -20,33 +20,23 @@ struct PortPreviewSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
+  @FocusState private var isPortFocused: Bool
 
   /// Page-sized on iPad from the start, for the web page that follows the port field. A
   /// sizing is read once, at presentation, so it cannot change between the two stages.
-  @ViewBuilder
+  ///
+  /// The lifetime handlers sit on the `ZStack`, outside the branch. A size-class change swaps
+  /// the branch, and a handler inside it would see the old branch disappear and close the
+  /// preview for good. Not a `Group`, which hands its modifiers to each child.
   var body: some View {
-    if isRegularWidth {
-      stack.presentationSizing(.page)
-    } else {
-      stack
-    }
-  }
-
-  private var stack: some View {
     let isConnected = connectionPhase() == .connected
-    let phase = connectionPhase()
-    return NavigationStack {
-      Group {
-        switch model.phase {
-        case .choosingPort, .opening, .failed:
-          portForm
-        case .showing:
-          pageView
-        }
+    return ZStack {
+      if isRegularWidth {
+        stack(isConnected: isConnected).presentationSizing(.page)
+      } else {
+        stack(isConnected: isConnected)
       }
-      .navigationBarTitleDisplayMode(.inline)
     }
-    .interactiveDismissDisabled(model.phase == .opening)
     .onChange(of: scenePhase) { _, newPhase in
       switch newPhase {
       case .background: Task { await model.suspend() }
@@ -55,10 +45,8 @@ struct PortPreviewSheet: View {
       }
     }
     .onChange(of: isConnected) { _, connected in
-      if connected {
-        Task { await model.reopen() }
-      } else {
-        Task { await model.linkLost(Self.loss(from: phase, host: model.hostName)) }
+      Task {
+        if connected { await model.reopen() } else { await model.linkLost() }
       }
     }
     // Every way the sheet goes ends the forward: Done, Cancel, a swipe, or the root taking it
@@ -66,11 +54,17 @@ struct PortPreviewSheet: View {
     .onDisappear { Task { await model.close() } }
   }
 
-  /// What a link that is not up says, from the phase it is in.
-  private static func loss(from phase: ConnectionPhase?, host: String) -> AppError {
-    switch phase {
-    case .lost(let error), .failed(let error): error
-    default: .notConnected(host: host)
+  private func stack(isConnected: Bool) -> some View {
+    NavigationStack {
+      Group {
+        switch model.phase {
+        case .choosingPort, .opening, .failed:
+          portForm
+        case .showing:
+          pageView(isConnected: isConnected)
+        }
+      }
+      .navigationBarTitleDisplayMode(.inline)
     }
   }
 
@@ -82,6 +76,7 @@ struct PortPreviewSheet: View {
         TextField("Port", text: $model.portText, prompt: Text(verbatim: "3000"))
           .keyboardType(.numberPad)
           .textContentType(.none)
+          .focused($isPortFocused)
           .accessibilityIdentifier("portPreview.port")
       } header: {
         Text("Port")
@@ -103,10 +98,13 @@ struct PortPreviewSheet: View {
       openSection
     }
     .navigationTitle("Open a Port")
+    // The number pad comes up with the field, so a port can be typed at once.
+    .onAppear { if model.phase == .choosingPort { isPortFocused = true } }
     .toolbar {
       ToolbarItem(placement: .cancellationAction) {
+        // Enabled while opening: a host that never answers must not hold the sheet. A close
+        // that overtakes an open is handled by the model.
         Button("Cancel") { dismiss() }
-          .disabled(model.phase == .opening)
           // Toolbar text takes `Color.primary`. See CLAUDE.md, "Style".
           .tint(Color.primary)
           .accessibilityIdentifier("portPreview.cancel")
@@ -146,7 +144,7 @@ struct PortPreviewSheet: View {
   // MARK: - The page
 
   @ViewBuilder
-  private var pageView: some View {
+  private func pageView(isConnected: Bool) -> some View {
     if let page = model.page {
       PortPreviewWebView(url: page, reloadCount: model.reloadCount) { model.visited($0) }
         .ignoresSafeArea(edges: .bottom)
@@ -155,14 +153,20 @@ struct PortPreviewSheet: View {
         }
         // A `String`, not a localized key, which would print the port as "3,000".
         .navigationTitle(model.openPort.map { "Port " + String($0) } ?? "Port")
+        // The bar takes the sheet's own colour, as the port field's does. On iPad the page
+        // drew a darker band under it.
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button {
-              Task { await model.reload() }
-            } label: {
-              Label("Reload", systemImage: "arrow.clockwise")
+            // Not offered while the link is down, where it cannot reach the host.
+            if isConnected {
+              Button {
+                Task { await model.reload() }
+              } label: {
+                Label("Reload", systemImage: "arrow.clockwise")
+              }
+              .accessibilityIdentifier("portPreview.reload")
             }
-            .accessibilityIdentifier("portPreview.reload")
           }
           ToolbarItem(placement: .confirmationAction) {
             Button("Done") { dismiss() }
@@ -174,17 +178,16 @@ struct PortPreviewSheet: View {
   }
 
   /// What went wrong behind the page, with the way back.
-  private func noticeBanner(_ error: AppError) -> some View {
+  private func noticeBanner(_ notice: PortPreviewModel.Notice) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 12) {
-      RowProblemLabel(
-        error.errorDescription ?? "The page could not be reached.",
-        systemImage: "exclamationmark.triangle"
-      )
-      .accessibilityIdentifier("portPreview.error")
+      RowProblemLabel(notice.text, systemImage: "exclamationmark.triangle")
+        .accessibilityIdentifier("portPreview.error")
       Spacer(minLength: 0)
-      Button("Reload") { Task { await model.reload() } }
-        .font(.footnote.weight(.semibold))
-        .accessibilityIdentifier("portPreview.noticeReload")
+      if notice.offersReload {
+        Button("Reload") { Task { await model.reload() } }
+          .font(.footnote.weight(.semibold))
+          .accessibilityIdentifier("portPreview.noticeReload")
+      }
     }
     .padding(12)
     .background(.regularMaterial, in: .rect(cornerRadius: 12))
