@@ -150,7 +150,10 @@ struct PortPreviewSheet: View {
     if let page = model.page {
       PortPreviewWebView(url: page, reloadCount: model.reloadCount) { model.visited($0) }
         .ignoresSafeArea(edges: .bottom)
-        .overlay(alignment: .top) {
+        // An inset, not an overlay, so the page starts below the notice and none of it is
+        // hidden. A representable takes the inset as a smaller frame (CLAUDE.md, "UI and
+        // layout traps"), which is what is wanted here.
+        .safeAreaInset(edge: .top, spacing: 0) {
           if let notice = model.notice { noticeBanner(notice) }
         }
         // A `String`, not a localized key, which would print the port as "3,000".
@@ -162,15 +165,15 @@ struct PortPreviewSheet: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            // Not offered while the link is down, where it cannot reach the host.
-            if isConnected {
-              Button {
-                Task { await model.reload() }
-              } label: {
-                Label("Reload", systemImage: "arrow.clockwise")
-              }
-              .accessibilityIdentifier("portPreview.reload")
+            // Disabled while the link is down, where it cannot reach the host. Kept in the
+            // bar, so the bar keeps its shape.
+            Button {
+              Task { await model.reload() }
+            } label: {
+              Label("Reload", systemImage: "arrow.clockwise")
             }
+            .disabled(!isConnected)
+            .accessibilityIdentifier("portPreview.reload")
           }
           ToolbarItem(placement: .confirmationAction) {
             Button("Done") { dismiss() }
@@ -196,6 +199,6 @@ struct PortPreviewSheet: View {
     .padding(12)
     .background(.regularMaterial, in: .rect(cornerRadius: 12))
     .padding(.horizontal, 12)
-    .padding(.top, 8)
+    .padding(.vertical, 8)
   }
 }
