@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite("File viewer model")
 struct FileViewerModelTests {
-  private static let host = FakeFileHost(
+  private nonisolated static let host = FakeFileHost(
     home: "/home/user",
     files: ["/home/user/app/a.rs": "fn main() {\n    run();\n}\n"],
     binaries: ["/home/user/app/logo.png": 2048]
