@@ -37,12 +37,26 @@ final class PortPreviewUITests: XCTestCase {
       page.waitForExistence(timeout: 15),
       "Expected the fake host's page through the forward.\nTree was:\n\(app.debugDescription)")
 
-    // The background closes the forward, and coming back opens a new one.
+    // The background closes the forward, and coming back opens a new one. The fake page names
+    // the forwarded channel that served it, so a page left on screen from before cannot pass.
+    let servedBefore = servedBy(app)
+    XCTAssertTrue(
+      servedBefore.waitForExistence(timeout: 10), "Expected the page to name its channel")
+    let before = servedBefore.label
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "The app did not go to the background")
     app.activate()
     XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "The app did not come back")
-    XCTAssertTrue(pageText(app).waitForExistence(timeout: 15), "The page did not come back")
+    let servedAgain = app.webViews.staticTexts
+      .matching(
+        NSPredicate(
+          format: "label BEGINSWITH %@ AND label != %@", "Forwarded connection", before)
+      )
+      .firstMatch
+    XCTAssertTrue(
+      servedAgain.waitForExistence(timeout: 15),
+      "The page was not served again after the background; it still says '\(before)'")
+    XCTAssertTrue(pageText(app).exists, "The page came back without its heading")
     XCTAssertFalse(
       element(app, "portPreview.error").exists, "The page came back with a problem showing")
 
@@ -57,6 +71,13 @@ final class PortPreviewUITests: XCTestCase {
   private func pageText(_ app: XCUIApplication) -> XCUIElement {
     app.webViews.staticTexts
       .matching(NSPredicate(format: "label CONTAINS %@", "Driverr test page on port 3000"))
+      .firstMatch
+  }
+
+  /// The fake page's line naming the forwarded channel that served it.
+  private func servedBy(_ app: XCUIApplication) -> XCUIElement {
+    app.webViews.staticTexts
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "Forwarded connection"))
       .firstMatch
   }
 

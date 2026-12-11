@@ -87,6 +87,9 @@ final class PortPreviewModel {
       page = url
       phase = .showing
       remember(port)
+    } catch AppError.cancelled {
+      // A close, the background or a lost link overtook the open. Nothing went wrong to say.
+      phase = .choosingPort
     } catch {
       guard !isClosed else { return }
       phase = .failed(Self.appError(error))
@@ -101,6 +104,8 @@ final class PortPreviewModel {
       let url = try await start(port: port)
       notice = nil
       page = URL(string: visitedPath, relativeTo: url)?.absoluteURL ?? url
+    } catch AppError.cancelled {
+      // Overtaken, as in `open()`. Whatever overtook it says what it needs to.
     } catch {
       guard !isClosed else { return }
       notice = Self.appError(error)

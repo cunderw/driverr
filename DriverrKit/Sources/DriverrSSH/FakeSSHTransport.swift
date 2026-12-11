@@ -411,7 +411,7 @@ public actor FakeSSHTransport: SSHTransport {
     if refusedPorts.contains(port) {
       throw AppError.portUnreachable(host: connectedHost?.hostname ?? "the host", port: port)
     }
-    let channel = FakeForwardedChannel(port: port)
+    let channel = FakeForwardedChannel(port: port, serial: forwardedPorts.count)
     openForwards.removeAll { !$0.isOpen }
     openForwards.append(channel)
     return channel
@@ -749,12 +749,15 @@ final class FakeForwardedChannel: ForwardedChannel, @unchecked Sendable {
   let output: AsyncThrowingStream<Data, any Error>
   private let continuation: AsyncThrowingStream<Data, any Error>.Continuation
   private let port: Int
+  /// Which forwarded channel this is on its transport, counting from 1, probes included.
+  private let serial: Int
   private let lock = NSLock()
   private var received = Data()
   private var closed = false
 
-  init(port: Int) {
+  init(port: Int, serial: Int) {
     self.port = port
+    self.serial = serial
     (output, continuation) = AsyncThrowingStream.makeStream(
       of: Data.self,
       throwing: (any Error).self
@@ -763,9 +766,9 @@ final class FakeForwardedChannel: ForwardedChannel, @unchecked Sendable {
 
   var isOpen: Bool { lock.withLock { !closed } }
 
-  /// The page every request gets. The text names the port, so a test can tell which forward
-  /// answered.
-  static func page(port: Int) -> String {
+  /// The page every request gets. The heading names the port. The last line names the
+  /// channel that served it, so a test can tell a page served again from one left on screen.
+  static func page(port: Int, serial: Int) -> String {
     """
     <!doctype html>
     <html><head><meta charset="utf-8">\
@@ -774,7 +777,8 @@ final class FakeForwardedChannel: ForwardedChannel, @unchecked Sendable {
     <title>Driverr test page</title></head>\
     <body style="font-family: -apple-system; padding: 0 16px">\
     <h1>Driverr test page on port \(port)</h1>\
-    <p>Served by the fake host through Driverr's port forward.</p></body></html>
+    <p>Served by the fake host through Driverr's port forward.</p>\
+    <p>Forwarded connection \(serial)</p></body></html>
     """
   }
 
@@ -790,7 +794,7 @@ final class FakeForwardedChannel: ForwardedChannel, @unchecked Sendable {
       return hasHead && !hadHead
     }
     guard answers else { return }
-    let body = Data(Self.page(port: port).utf8)
+    let body = Data(Self.page(port: port, serial: serial).utf8)
     let head = """
       HTTP/1.1 200 OK\r
       Content-Type: text/html; charset=utf-8\r

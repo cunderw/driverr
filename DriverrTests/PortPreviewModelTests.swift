@@ -174,6 +174,29 @@ extension PortPreviewModelTests {
     await model.close()
   }
 
+  @Test("the background landing during the first open leaves the port field with no error")
+  func aSuspendDuringOpenIsNotAnError() async throws {
+    let transport = try await connectedTransport()
+    let gate = OpenGate()
+    let model = PortPreviewModel(
+      hostName: "workbox",
+      port: 3000,
+      openForward: { port in
+        await gate.wait()
+        return try await PortForwarder.open(port: port, over: transport)
+      }
+    )
+    let opening = Task { await model.open() }
+    await gate.waitUntilHeld()
+    #expect(model.phase == .opening)
+    await model.suspend()
+    await gate.release()
+    await opening.value
+    #expect(model.phase == .choosingPort)
+    #expect(!model.isForwarding)
+    #expect(await transport.openForwardCount == 0)
+  }
+
   @Test("a reopen the host refuses leaves the page with the reason")
   func aRefusedReopenShowsANotice() async throws {
     let transport = try await connectedTransport()
@@ -254,5 +277,29 @@ final class WebLoad: NSObject, WKNavigationDelegate {
   ) {
     let error = error as NSError
     settle(.failed(domain: error.domain, code: error.code, text: error.localizedDescription))
+  }
+}
+
+/// Holds one `openForward` until the test releases it.
+private actor OpenGate {
+  private var held: CheckedContinuation<Void, Never>?
+  private var watchers: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    await withCheckedContinuation { continuation in
+      held = continuation
+      for watcher in watchers { watcher.resume() }
+      watchers = []
+    }
+  }
+
+  func waitUntilHeld() async {
+    if held != nil { return }
+    await withCheckedContinuation { watchers.append($0) }
+  }
+
+  func release() {
+    held?.resume()
+    held = nil
   }
 }

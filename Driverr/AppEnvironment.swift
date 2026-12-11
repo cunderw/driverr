@@ -3042,6 +3042,15 @@ struct AppEnvironment {
     ProcessInfo.processInfo.arguments.contains("-uiTestingDropOnShellOpen")
   }
 
+  /// Whether this launch drops the link once the port preview's page has loaded.
+  ///
+  /// It waits for the second forwarded channel: the first is the forwarder's probe, and the
+  /// second carries the page. The notice over the page, and the reopen when the link comes
+  /// back, are then on screen.
+  static var isDroppingOnPortPreview: Bool {
+    ProcessInfo.processInfo.arguments.contains("-uiTestingDropOnPortPreview")
+  }
+
   /// One drop per launch, not per connection. `makeTransport` runs again on every reconnect,
   /// so arming each transport would drop the link on every reconnect, forever.
   private static let dropIsArmed = OneShot()
@@ -3051,9 +3060,18 @@ struct AppEnvironment {
   private static func armTheDrop(on transport: FakeSSHTransport) {
     let onPaneOpen = isDroppingOnPaneOpen
     let onShellOpen = isDroppingOnShellOpen
-    guard onPaneOpen || onShellOpen || isDroppingAfterConnect, dropIsArmed.take() else { return }
+    let onPortPreview = isDroppingOnPortPreview
+    guard onPaneOpen || onShellOpen || onPortPreview || isDroppingAfterConnect,
+      dropIsArmed.take()
+    else { return }
     Task {
-      if onPaneOpen {
+      if onPortPreview {
+        while await transport.forwardedPorts.count < 2 {
+          try? await Task.sleep(for: .milliseconds(25))
+        }
+        // A beat, so the page is on screen before the link goes.
+        try? await Task.sleep(for: .seconds(2))
+      } else if onPaneOpen {
         while await transport.streamedCommands.isEmpty {
           try? await Task.sleep(for: .milliseconds(25))
         }
