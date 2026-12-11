@@ -205,6 +205,8 @@ public struct FileExcerpt: Hashable, Sendable {
 /// Every sentence the file viewer shows.
 public enum FileViewerCopy {
   public static let done = "Done"
+  /// The spoken action on a card or a row that opens its file.
+  public static let openFile = "Open File"
   public static let retry = "Try Again"
   public static let loading = "Reading the file…"
 
@@ -233,4 +235,60 @@ public enum FileViewerCopy {
 
   /// The notice's spoken words for a line the edit wrote, after the line's own text.
   public static let editedLine = "edited"
+
+  /// The notice over the lines, or `nil` for none: the cut, and an edit that was asked for
+  /// and not found. A `Write` has no place to find, so it adds nothing.
+  public static func notice(for excerpt: FileExcerpt, edit: FileEdit?) -> String? {
+    guard !excerpt.isBinary else { return nil }
+    let notFound: Bool
+    if let edit, case .replacements = edit.change {
+      notFound = excerpt.editedLines(for: edit) == nil
+    } else {
+      notFound = false
+    }
+    switch (excerpt.isTruncated, notFound) {
+    case (true, true): return truncatedEditNotFound(size: excerpt.size)
+    case (true, false): return truncated(size: excerpt.size)
+    case (false, true): return editNotFound
+    case (false, false): return nil
+    }
+  }
+
+  /// A line's spoken label: its number and its text.
+  public static func lineLabel(_ number: Int, _ text: String) -> String {
+    text.trimmingCharacters(in: .whitespaces).isEmpty ? "Line \(number), blank" : "Line \(number), \(text)"
+  }
+}
+
+extension FileEdit {
+  /// A unified diff's first hunk as one replacement, so the viewer can find where a patch in
+  /// an agent's message landed. `old` is the hunk's context and removed lines, `new` its
+  /// context and added lines. `nil` for a diff with no file or no hunk lines.
+  public init?(firstHunkOf diff: TranscriptDiff) {
+    guard let path = diff.filePath else { return nil }
+    var old: [String] = []
+    var new: [String] = []
+    var inHunk = false
+    lines: for line in diff.lines {
+      switch line {
+      case .hunk:
+        // The second hunk ends the first.
+        if inHunk { break lines }
+        inHunk = true
+        continue
+      case .context(let text) where inHunk:
+        old.append(text)
+        new.append(text)
+      case .removal(let text) where inHunk: old.append(text)
+      case .addition(let text) where inHunk: new.append(text)
+      default: continue
+      }
+    }
+    guard !old.isEmpty || !new.isEmpty else { return nil }
+    self.init(
+      filePath: path,
+      change: .replacements([
+        .init(old: old.joined(separator: "\n"), new: new.joined(separator: "\n"))
+      ]))
+  }
 }

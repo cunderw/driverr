@@ -23,6 +23,9 @@ struct TranscriptMarkdownView: View {
   /// The width the turn is drawn at, so code and diff rows reach the card's edge. `0`
   /// before the first layout, which draws ragged for one frame.
   var contentWidth: CGFloat = 0
+  /// What a tap on a diff opens, or `nil` for a diff whose file cannot be opened. `nil` as a
+  /// whole where there is no file viewer.
+  var openDiff: ((TranscriptDiff) -> (() -> Void)?)? = nil
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -57,7 +60,8 @@ struct TranscriptMarkdownView: View {
     case .code(let code, _):
       TranscriptCodeBlock(code: code, lineLimit: lineLimit, contentWidth: contentWidth)
     case .diff(let diff):
-      TranscriptDiffCard(diff: diff, lineLimit: lineLimit, contentWidth: contentWidth)
+      TranscriptDiffCard(
+        diff: diff, lineLimit: lineLimit, contentWidth: contentWidth, onOpen: openDiff?(diff))
     }
   }
 
@@ -152,6 +156,9 @@ struct TranscriptDiffCard: View {
   /// The path the header shows, when it differs from the patch's own, as an edit card's
   /// does (`FileEdit.displayPath`). The spoken label keeps `diff.filePath`.
   var shownPath: String? = nil
+  /// Opens the diff's file in the file viewer, or `nil` where it cannot be opened. With an
+  /// action the whole card is the tap target, and its header carries an open glyph.
+  var onOpen: (() -> Void)? = nil
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -185,6 +192,8 @@ struct TranscriptDiffCard: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(diff.accessibilityLabel)
     .accessibilityValue(spokenValue)
+    // After the element is made, so the spoken action is the card's own.
+    .modifier(OpensOnTap(action: onOpen))
   }
 
   /// The file the patch is about, and how much changed.
@@ -201,6 +210,8 @@ struct TranscriptDiffCard: View {
             headerIcon
             headerPath
               .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            openGlyph
           }
           headerSummary
         })
@@ -214,7 +225,18 @@ struct TranscriptDiffCard: View {
             .truncationMode(.middle)
           Spacer(minLength: 0)
           headerSummary
+          openGlyph
         })
+    }
+  }
+
+  /// Says the card opens its file. Nothing for a card that does not.
+  @ViewBuilder
+  private var openGlyph: some View {
+    if onOpen != nil {
+      Image(systemName: "doc.text.magnifyingglass")
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
   }
 
@@ -323,5 +345,25 @@ struct TranscriptDiffCard: View {
     let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
     return (UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits).lineHeight + 4)
       .rounded()
+  }
+}
+
+/// A tap anywhere on a diff card opens its file, and a spoken action does the same. Nothing
+/// at all without an action, so a card that opens nothing takes no gesture.
+///
+/// A gesture, not a `Button`: the card holds a sideways `ScrollView`, and its spoken label and
+/// identifier must stay the card's own, which a `Button` would merge.
+private struct OpensOnTap: ViewModifier {
+  let action: (() -> Void)?
+
+  func body(content: Content) -> some View {
+    if let action {
+      content
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
+        .accessibilityAction(named: FileViewerCopy.openFile, action)
+    } else {
+      content
+    }
   }
 }

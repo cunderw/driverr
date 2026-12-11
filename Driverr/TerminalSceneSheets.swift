@@ -2,8 +2,8 @@ import DriverrCore
 import SwiftUI
 import UIKit
 
-/// The pane scene's sheets, the pane switcher, the chat's sub-agent list and Settings,
-/// attached once at `ContentView`'s root for both routes.
+/// The pane scene's sheets, the pane switcher, the chat's sub-agent list, Settings and the
+/// file viewer, attached once at `ContentView`'s root for both routes.
 ///
 /// **This exists because the detail column may not present** (CLAUDE.md). The phone's scene
 /// is a push, not a presentation, so the root serves both routes. The flags live on
@@ -59,6 +59,11 @@ struct TerminalSceneSheets: ViewModifier {
       }
       .sheet(isPresented: subagentPresentation, onDismiss: openPickedSubagent) {
         subagentSheet
+      }
+      // Large, with no detents: a detent takes a flick as a resize, and a file is read by
+      // scrolling.
+      .sheet(item: filePresentation) { request in
+        fileSheet(request)
       }
   }
 
@@ -148,6 +153,35 @@ struct TerminalSceneSheets: ViewModifier {
         }
       )
     }
+  }
+
+  /// The read-only file viewer, reading through the pane's own runner. The settings and the
+  /// accent are injected on the presented content (CLAUDE.md, "Two environment rules").
+  @ViewBuilder
+  private func fileSheet(_ request: FileViewRequest) -> some View {
+    if let scene {
+      FileViewerSheet(
+        request: request,
+        hostName: scene.host.displayName,
+        // Asked at each read, so a link that came back since the sheet opened is used.
+        runner: { connections.existingModel(for: scene.host.id)?.commandRunner(forPane: request.paneID) },
+        settings: settingsModel.settings,
+        onDone: { scene.hideFile() }
+      )
+      .themeAccent(from: settingsModel)
+      .presentationSizing(.page)
+    }
+  }
+
+  /// The file viewer's `item`, for the reason `panePresentation` gives.
+  private var filePresentation: Binding<FileViewRequest?> {
+    Binding(
+      get: { isAttached ? scene?.fileViewing : nil },
+      set: { request in
+        guard isAttached, let scene else { return }
+        if let request { scene.showFile(request) } else { scene.hideFile() }
+      }
+    )
   }
 
   /// The pane sheet's `isPresented`, written by hand, not from `@Bindable`, so a swipe-down

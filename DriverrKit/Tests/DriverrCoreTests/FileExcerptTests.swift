@@ -267,6 +267,54 @@ struct FileExcerptTests {
     #expect(FileViewerCopy.truncated(size: 1_300_000) == "Showing the first 262 KB of 1.3 MB.")
   }
 
+  @Test("the notice names the cut and an edit that was not found, and nothing else")
+  func notices() {
+    let found = Self.edit(old: "x", new: "wait_for_slot()")
+    let lost = Self.edit(old: "nope", new: "nada")
+    let write = FileEdit(filePath: "/pool.rs", change: .write("x"))
+    #expect(FileViewerCopy.notice(for: Self.pool, edit: nil) == nil)
+    #expect(FileViewerCopy.notice(for: Self.pool, edit: found) == nil)
+    #expect(FileViewerCopy.notice(for: Self.pool, edit: write) == nil)
+    #expect(FileViewerCopy.notice(for: Self.pool, edit: lost) == FileViewerCopy.editNotFound)
+    let cut = FileExcerpt(path: "/a", lines: Self.pool.lines, size: 1_300_000, isBinary: false)
+    #expect(FileViewerCopy.notice(for: cut, edit: nil) == "Showing the first 262 KB of 1.3 MB.")
+    #expect(
+      FileViewerCopy.notice(for: cut, edit: lost)
+        == "Showing the first 262 KB of 1.3 MB. The edited lines are not in that part.")
+    let binary = FileExcerpt(path: "/a", lines: [], size: 1_300_000, isBinary: true)
+    #expect(FileViewerCopy.notice(for: binary, edit: lost) == nil)
+  }
+
+  @Test("a line speaks its number and its text, and a blank line says so")
+  func lineLabel() {
+    #expect(FileViewerCopy.lineLabel(3, "fn main() {") == "Line 3, fn main() {")
+    #expect(FileViewerCopy.lineLabel(4, "   ") == "Line 4, blank")
+  }
+
+  @Test("a patch's first hunk becomes one replacement the viewer can find")
+  func firstHunk() throws {
+    let diff = TranscriptDiff(
+      filePath: "src/pool.rs",
+      lines: [
+        .meta("--- a/src/pool.rs"), .meta("+++ b/src/pool.rs"), .hunk("@@ -1,3 +1,3 @@"),
+        .context("impl Pool {"), .removal("    pub fn acquire(&self) -> Connection {"),
+        .addition("    pub async fn acquire(&self) -> Connection {"), .context("        self"),
+        .hunk("@@ -9,1 +9,1 @@"), .addition("later"),
+      ])
+    let edit = try #require(FileEdit(firstHunkOf: diff))
+    #expect(edit.filePath == "src/pool.rs")
+    #expect(
+      edit.change
+        == .replacements([
+          .init(
+            old: "impl Pool {\n    pub fn acquire(&self) -> Connection {\n        self",
+            new: "impl Pool {\n    pub async fn acquire(&self) -> Connection {\n        self")
+        ]))
+    #expect(Self.pool.editedLines(for: edit) == 2...4)
+    #expect(FileEdit(firstHunkOf: TranscriptDiff(filePath: nil, lines: diff.lines)) == nil)
+    #expect(FileEdit(firstHunkOf: TranscriptDiff(filePath: "a", lines: [.hunk("@@ -1 +1 @@")])) == nil)
+  }
+
   @Test("a binary file says it is not shown, with its size")
   func binaryNotice() {
     #expect(FileViewerCopy.binary(size: 4096) == "This file is not text (4.1 KB), so Driverr does not show it.")

@@ -22,6 +22,8 @@ struct ToolEditCards: View {
   /// Whether the card for the call at this position in the run is expanded.
   let isExpanded: (Int) -> Bool
   let onToggle: (Int) -> Void
+  /// What a tap on an edit's card opens, or `nil` for an edit whose file cannot be opened.
+  var open: (FileEdit) -> (() -> Void)? = { _ in nil }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -41,6 +43,7 @@ struct ToolEditCards: View {
     let shown = edit.shownLines(isExpanded: expanded)
     let hidden = edit.hiddenLineCount(isExpanded: expanded)
     let identifier = "pane.chat.turn.tools.\(runID).edit.\(index)"
+    let opens = open(edit)
     VStack(alignment: .leading, spacing: 0) {
       // The identifier on the card itself, which is one element with its children ignored.
       // The button below is a sibling, so neither overwrites the other's.
@@ -51,8 +54,12 @@ struct ToolEditCards: View {
         lines: shown,
         spokenValue: hidden > 0
           ? TranscriptChatCopy.editLinesShown(shown.count, of: edit.diff.lines.count) : "",
-        shownPath: FileEdit.displayPath(edit.filePath, paneDirectory: paneDirectory)
+        shownPath: FileEdit.displayPath(edit.filePath, paneDirectory: paneDirectory),
+        onOpen: opens
       )
+      // A button for VoiceOver too, with its label and identifier kept, because the card is
+      // its own element here.
+      .accessibilityAddTraits(opens == nil ? [] : .isButton)
       .accessibilityIdentifier(identifier)
 
       // Only an expanded card can still be cut, by `FileEdit.expandedLineCap`.
