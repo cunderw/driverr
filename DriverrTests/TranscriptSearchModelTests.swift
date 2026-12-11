@@ -37,10 +37,10 @@ struct TranscriptSearchModelTests {
   ) -> Pane {
     Pane(
       id: id, tabID: "t", workspaceID: "w", title: "pane \(id)",
-      agent: agent.map {
+      agent: agent.map { kind in
         Agent(
-          name: $0.capitalized, kind: $0, status: .idle,
-          session: session.map { AgentSession(agent: "claude", kind: "id", value: $0) })
+          name: kind.capitalized, kind: kind, status: .idle,
+          session: session.map { AgentSession(agent: kind, kind: "id", value: $0) })
       },
       directory: directory)
   }
@@ -89,6 +89,30 @@ struct TranscriptSearchModelTests {
     #expect(results.hits.map(\.match.snippet.text).first == "The connection pool is async now.")
     #expect(results.hits.first?.hostName == "workbox")
     #expect(results.hits.first?.location == "~/dev/driverr")
+  }
+
+  @Test("the UI fixture: Claude's and Codex's panes are each searched in their own file")
+  func theSeededFixture() async throws {
+    let reader = TranscriptReader(run: AppEnvironment.seededTranscript.run)
+    let hosts = [
+      Self.input(
+        Self.workbox, "workbox", panes: FakeControl.seededTree.allPanes, reader: { _ in reader })
+    ]
+
+    let claude = TranscriptSearchModel()
+    claude.submit("connection pool", hosts: hosts, unconnectedHosts: 0)
+    await claude.running?.value
+    let claudeResults = try Self.results(claude)
+    #expect(Set(claudeResults.hits.map(\.paneID)) == ["w1:p1", "w1:p2"])
+    #expect(claudeResults.skippedPanes == 0)
+    #expect(claudeResults.footer == nil)
+
+    let codex = TranscriptSearchModel()
+    codex.submit("search index", hosts: hosts, unconnectedHosts: 0)
+    await codex.running?.value
+    let codexResults = try Self.results(codex)
+    #expect(codexResults.hits.map(\.paneID) == ["w3:p1", "w3:p1"])
+    #expect(codexResults.hits.first?.location == "~/wiki")
   }
 
   @Test("an ambiguous pane is counted in the footer, not searched")

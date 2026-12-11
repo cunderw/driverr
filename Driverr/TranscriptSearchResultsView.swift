@@ -55,8 +55,10 @@ struct TranscriptSearchResultsView: View {
           }
         }
       }
+      // Also under a failed host's row: "could not search beta" alone does not say that the
+      // hosts that answered had nothing.
       .overlay {
-        if results.hits.isEmpty && results.failures.isEmpty {
+        if results.hits.isEmpty {
           ContentUnavailableView.search(text: query.text)
         }
       }
