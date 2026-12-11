@@ -65,6 +65,9 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
   /// A folder the user asked to browse could not be opened on the host: missing, not a
   /// folder, or not readable by the login account. `path` is what the user asked for.
   case directoryUnavailable(path: String)
+  /// A file the chat named could not be shown: missing, a folder, not a regular file, or not
+  /// readable by the login account. `path` is the path that was read. See `FileExcerpt`.
+  case fileUnavailable(path: String, reason: FileUnavailableReason)
   /// An agent's first message is too long to type into a new shell. Nothing was opened. See
   /// `AgentLaunch.typedLineLimit`.
   case agentPromptTooLong
@@ -135,6 +138,8 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
       reason
     case let .directoryUnavailable(path):
       "Could not open \(path) on this host. Check that the folder exists and that you can read it."
+    case let .fileUnavailable(path, reason):
+      reason.sentence(path: path)
     case .agentPromptTooLong:
       "The first message is too long to start an agent with. Shorten it, and send the rest once the agent is running."
     case let .agentDidNotStart(_, place, reason):
@@ -170,6 +175,8 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
     case .transcriptUnreadable: true
     // A missing or locked folder stays that way until the user picks another.
     case .directoryUnavailable: false
+    // An agent can create the file, or finish writing it, at any time.
+    case .fileUnavailable: true
     // The same message stays too long.
     case .agentPromptTooLong: false
     // The pane is open with the shell's answer in it. Another attempt would open another one.
@@ -178,6 +185,25 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
     case .screenQuestionChanged: false
     // A dev server that was still starting may be up on the next try.
     case .portUnreachable: true
+    }
+  }
+}
+
+/// Why a file the chat named could not be shown. Each has its own sentence, because each
+/// sends the reader somewhere different.
+public enum FileUnavailableReason: Hashable, Sendable {
+  case missing
+  case folder
+  /// A device, a FIFO or a socket: reading one could wait forever.
+  case notRegularFile
+  case unreadable
+
+  func sentence(path: String) -> String {
+    switch self {
+    case .missing: "\(path) is not on this host. The agent may have moved or deleted it."
+    case .folder: "\(path) is a folder, not a file."
+    case .notRegularFile: "\(path) is not a regular file, so Driverr does not read it."
+    case .unreadable: "Could not read \(path) on this host. Check that you can read it."
     }
   }
 }

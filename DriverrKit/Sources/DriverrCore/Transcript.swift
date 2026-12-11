@@ -48,6 +48,10 @@ public struct ToolCall: Hashable, Sendable {
   /// The change an `Edit`, `MultiEdit` or `Write` call asked for, or `nil` for any other
   /// tool and for an edit whose arguments did not read.
   public let edit: FileEdit?
+  /// The file the call names, exactly as its `file_path` or `notebook_path` gave it, or
+  /// `nil`. Never a `path`, which is a folder for `Grep` and `Glob`. The chat opens it in the
+  /// file viewer; `FileReference` resolves a relative one.
+  public let filePath: String?
 
   public init(
     name: String,
@@ -55,7 +59,8 @@ public struct ToolCall: Hashable, Sendable {
     outcome: Outcome = .unknown,
     questions: [PendingQuestion] = [],
     task: TaskProgress? = nil,
-    edit: FileEdit? = nil
+    edit: FileEdit? = nil,
+    filePath: String? = nil
   ) {
     self.name = name
     self.target = target
@@ -63,13 +68,15 @@ public struct ToolCall: Hashable, Sendable {
     self.questions = questions
     self.task = task
     self.edit = edit
+    self.filePath = filePath
   }
 
   /// This call with another outcome and everything else kept, for a parse that learns the
   /// outcome after it built the call.
   public func with(outcome: Outcome) -> ToolCall {
     ToolCall(
-      name: name, target: target, outcome: outcome, questions: questions, task: task, edit: edit
+      name: name, target: target, outcome: outcome, questions: questions, task: task, edit: edit,
+      filePath: filePath
     )
   }
 }
