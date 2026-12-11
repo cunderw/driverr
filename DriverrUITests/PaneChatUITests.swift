@@ -318,6 +318,36 @@ final class PaneChatUITests: XCTestCase {
     add(shot)
   }
 
+  /// A tap on a diff card in an agent's message opens the file the patch names, with the
+  /// patch's first hunk as the edit to find.
+  ///
+  /// The card sits inside the turn's combined accessibility element, so it has no element
+  /// of its own and the tap goes to a point on the turn. The rich diff is the turn's
+  /// second-last block, above one line of text, so the point 140 pt above the turn's bottom
+  /// edge is on the card's added lines. The fixture's `pool.rs` does not hold that hunk, so
+  /// the viewer says so: that notice shows the card handed its hunk on, not only its path.
+  func testATapOnADiffCardInAMessageOpensItsFile() {
+    let app = connectedHost(richTranscript: true, slowTranscript: true)
+
+    tapPane(app, titled: "needs a decision")
+
+    let turn = require(app, "pane.chat.turn.assistant", "Expected the agent's turn")
+    XCTAssertTrue(turn.label.contains("Diff of src/pool.rs"), "Expected the diff card in the turn")
+    turn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+      .withOffset(CGVector(dx: 0, dy: turn.frame.height - 140))
+      .tap()
+
+    require(app, "file.viewer.done", "A tap on the diff card must open the file viewer")
+    let notice = require(app, "file.viewer.notice", "Expected the edit-not-found notice")
+    XCTAssertTrue(
+      notice.label.contains("The edited lines were not found"),
+      "Expected the edit-not-found notice, got '\(notice.label)'")
+    require(app, "file.viewer.line.1", "Expected the file's lines")
+
+    element(app, "file.viewer.done").tap()
+    requireGone(app, "file.viewer.done", "Done must close the file viewer")
+  }
+
   /// An image turn draws a thumbnail, a tap opens it full size, and Done puts it away.
   ///
   /// The mapping is `TranscriptImageMappingTests`. The fixture serves real PNG bytes
