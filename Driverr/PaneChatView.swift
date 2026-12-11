@@ -850,8 +850,7 @@ struct PaneChatView: View {
       onToggleEdit: { index in
         toggleExpand(FileEdit.expansionKey(turnID: turn.id, callIndex: index))
       },
-      paneDirectory: model.pane.directory,
-      onOpenFile: { path, edit in openFile(path, edit: edit) }
+      paneDirectory: model.pane.directory
     )
     // Whether `@AccessibilityFocusState` reaches across a `UIHostingConfiguration` cannot be
     // tested in-process (see `HostedProbe`), so it is kept rather than replaced by an equally
