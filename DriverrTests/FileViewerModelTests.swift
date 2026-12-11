@@ -15,6 +15,12 @@ struct FileViewerModelTests {
     binaries: ["/home/user/app/logo.png": 2048]
   )
 
+  /// Whether the runner has a link, changed between reads.
+  @MainActor
+  private final class Link {
+    var isUp = false
+  }
+
   private actor Sent {
     var commands: [String] = []
     func append(_ command: String) { commands.append(command) }
@@ -101,13 +107,13 @@ struct FileViewerModelTests {
 
   @Test("a failed read is read again, and a link that came back is used")
   func retry() async {
-    var connected = false
+    let link = Link()
     let model = FileViewerModel(
       request: Self.request("/home/user/app/a.rs"), hostName: "box",
-      runner: { connected ? Self.runner(Sent()) : nil })
+      runner: { link.isUp ? Self.runner(Sent()) : nil })
     await model.load()
     #expect(model.state == .failed(.notConnected(host: "box")))
-    connected = true
+    link.isUp = true
     await model.load()
     #expect(model.focus == nil)
     guard case .loaded(let excerpt) = model.state else {
