@@ -164,6 +164,10 @@ private final class SignInHoldTransport: SSHTransport {
     try await inner.execStream(command: command)
   }
 
+  func directTCPIP(port: Int) async throws -> any ForwardedChannel {
+    try await inner.directTCPIP(port: port)
+  }
+
   func disconnect() async {
     await inner.disconnect()
   }
