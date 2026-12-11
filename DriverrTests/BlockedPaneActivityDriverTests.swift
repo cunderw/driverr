@@ -129,6 +129,8 @@ struct BlockedPaneActivityDriverTests {
     #expect(seen.isConnected)
     #expect(seen.blockedPanes.map(\.id) == ["w1:p1"])
     #expect(seen.counts == AgentStatusCounts(blocked: 1, working: 1))
+    // This pass read the tree it reports, so the Needs You snapshot takes it.
+    #expect(seen.hasReadTree)
   }
 
   /// A `BGAppRefreshTask` relaunch has no `SettingsModel`, so the runner reads the store

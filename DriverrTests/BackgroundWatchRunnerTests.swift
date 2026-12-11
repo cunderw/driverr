@@ -274,6 +274,8 @@ struct BackgroundWatchRunnerTests {
     #expect(driver.passes.first?.canRequest == false)
     #expect(driver.passes.first?.observations.map(\.hostID) == [host.id])
     #expect(driver.passes.first?.observations.first?.isConnected == true)
+    // This pass read the tree it reports, so the Needs You snapshot takes it.
+    #expect(driver.passes.first?.observations.first?.hasReadTree == true)
     // No preferences are pushed: this runs in the process the person was just in, unlike
     // `BackgroundRefreshRunner`, which wakes with no `SettingsModel`.
     #expect(driver.preferenceValues.isEmpty)

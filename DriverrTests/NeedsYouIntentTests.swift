@@ -8,10 +8,11 @@ import Testing
 
 /// The Needs You intents, from the built artifact down to the store they read.
 ///
-/// Nothing here calls `perform()`. It resolves `@Dependency` from the host app, which runs the
-/// live environment, so it would read the simulator's real `UserDefaults` and move the host
-/// app's screen. Each `perform()` is one call into `NeedsYouIntentActions`, which these tests
-/// run with in-memory stores and a fresh presenter.
+/// Each `perform()` is one call into `NeedsYouIntentActions`, which these tests run with
+/// in-memory stores and a fresh presenter. `perform()` itself resolves `@Dependency` from the
+/// host app, which runs the live environment. Only the read-only intent is run that way, to
+/// prove `DriverrApp.init` registered what it reads. `OpenNeedsYouIntent.perform()` would move
+/// the host app's screen, so it is not run; it reads the same dependency type.
 @MainActor
 @Suite("Needs You intents")
 struct NeedsYouIntentTests {
@@ -66,6 +67,14 @@ struct NeedsYouIntentTests {
   }
 
   // MARK: - Which agents need me
+
+  /// An unregistered dependency fails only when Siri runs the intent, on a device. The host
+  /// app's stores are live, so only the sentence's existence is asserted, not its words.
+  @Test("the intent resolves what DriverrApp registered and answers")
+  func theIntentResolvesItsDependency() async throws {
+    let text = try await WhichAgentsNeedMeIntent()(donate: false)
+    #expect(!text.isEmpty)
+  }
 
   @Test("the answer reads the snapshot store and the host store")
   func theAnswerReadsBothStores() async throws {
