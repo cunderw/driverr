@@ -114,7 +114,7 @@ struct TranscriptSearchModelTests {
     // The resolve works and the search command is refused, the case `-uiTestingSearchFails`
     // draws.
     let failing = TranscriptReader(run: { command in
-      if command.contains(TranscriptCommands.searchVariable) {
+      if command.contains(TranscriptReader.searchCommandMarker) {
         throw AppError.channelFailed(reason: "The link to the host went away.")
       }
       return try await Self.conversation.run(command)
@@ -167,7 +167,7 @@ struct TranscriptSearchModelTests {
     let model = TranscriptSearchModel()
     let studio = TranscriptReader(
       run: { command in
-        if command.contains(TranscriptCommands.searchVariable) {
+        if command.contains(TranscriptReader.searchCommandMarker) {
           throw AppError.channelFailed(reason: "studio stopped answering.")
         }
         return try await Self.conversation.run(command)

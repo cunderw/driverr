@@ -727,6 +727,10 @@ public struct TranscriptReader: Sendable {
 
   // MARK: - Searching
 
+  /// A string only `search`'s command carries, so a fake runner outside this module can tell
+  /// that command apart, as `-uiTestingSearchFails` does.
+  public static let searchCommandMarker = TranscriptCommands.searchVariable + "="
+
   /// Where `query` occurs in the speech of each file, in one round trip. See
   /// `TranscriptCommands.searchCommand`.
   ///
