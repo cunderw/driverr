@@ -153,7 +153,8 @@ struct PortPreviewSheet: View {
         .overlay(alignment: .top) {
           if let notice = model.notice { noticeBanner(notice) }
         }
-        .navigationTitle(model.openPort.map { "Port \($0)" } ?? "Port")
+        // A `String`, not a localized key, which would print the port as "3,000".
+        .navigationTitle(model.openPort.map { "Port " + String($0) } ?? "Port")
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button {
