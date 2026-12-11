@@ -171,19 +171,22 @@ struct FileViewerSheet: View {
     }
   }
 
-  private func message(_ text: String, systemImage: String) -> some View {
+  private func message(_ problem: FileViewerCopy.Problem, systemImage: String) -> some View {
     ContentUnavailableView {
-      Label(text, systemImage: systemImage)
-        .font(.body)
+      Label(problem.title, systemImage: systemImage)
         .accessibilityIdentifier("file.viewer.notice")
+    } description: {
+      Text(problem.detail)
     }
   }
 
   private func failure(_ error: AppError) -> some View {
-    ContentUnavailableView {
-      Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
-        .font(.body)
+    let problem = FileViewerCopy.problem(for: error)
+    return ContentUnavailableView {
+      Label(problem.title, systemImage: "exclamationmark.triangle")
         .accessibilityIdentifier("file.viewer.error")
+    } description: {
+      Text(problem.detail)
     } actions: {
       if error.isRetryable {
         Button(FileViewerCopy.retry) {
@@ -262,9 +265,12 @@ struct FileLinesView: View {
     .font(font)
     .lineLimit(1)
     .fixedSize(horizontal: true, vertical: false)
-    .padding(.horizontal, 12)
+    // 16, the notice's and the bar's margin, so the gutter lines up with both.
+    .padding(.horizontal, 16)
     .padding(.vertical, 1)
-    .frame(minWidth: viewportWidth, alignment: .leading)
+    // Every row as wide as the widest, so a short edited row keeps its band after a sideways
+    // scroll; never narrower than the screen.
+    .frame(minWidth: viewportWidth, maxWidth: .infinity, alignment: .leading)
     .background(isFocused ? highlight : Color.clear)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(FileViewerCopy.lineLabel(number, text))

@@ -56,7 +56,7 @@ struct FileExcerptTests {
       + "if [ ! -r \"$f\" ]; then exit 5; fi; "
       + "printf '\\n%s\\n' \(marker); "
       + "wc -c < \"$f\"; "
-      + "n=$(head -c 8000 -- \"$f\" | tr -dc '\\000' | wc -c); "
+      + "n=$(head -c 8000 -- \"$f\" | LC_ALL=C tr -dc '\\000' | wc -c); "
       + "if [ $n -gt 0 ]; then echo binary; else echo text; head -c 262144 -- \"$f\"; fi"
     return "sh -c " + HookInstallCommands.loginShellQuoted(script)
   }
@@ -84,7 +84,7 @@ struct FileExcerptTests {
   }
 
   @Test(
-    "a path with a space, a quote, a backslash or a leading dash is single-quoted",
+    "a space, a quote or a backslash is single-quoted, and a plain word stays bare even with a leading dash",
     arguments: [
       ("/srv/my app/a.rs", "'/srv/my app/a.rs'"),
       ("/srv/it's.rs", #"'/srv/it'\''s.rs'"#),
@@ -317,7 +317,32 @@ struct FileExcerptTests {
 
   @Test("a binary file says it is not shown, with its size")
   func binaryNotice() {
-    #expect(FileViewerCopy.binary(size: 4096) == "This file is not text (4.1 KB), so Driverr does not show it.")
+    let problem = FileViewerCopy.binary(size: 4096)
+    #expect(problem.title == "Not a Text File")
+    #expect(problem.detail == "4.1 KB. Driverr shows text files only.")
+  }
+
+  @Test(
+    "each reason has a short title and a sentence that names no path",
+    arguments: [
+      (FileUnavailableReason.missing, "File Not Found", "The agent may have moved or deleted it."),
+      (.folder, "Not a File", "This path is a folder."),
+      (.notRegularFile, "Not a Regular File", "Driverr reads only regular files, not devices, pipes or sockets."),
+      (.unreadable, "Cannot Read File", "Check that you can read it on this host."),
+    ])
+  func problems(reason: FileUnavailableReason, title: String, detail: String) {
+    let path = "/Users/dev/dev/driverr/docs/index.md"
+    let problem = FileViewerCopy.problem(for: .fileUnavailable(path: path, reason: reason))
+    #expect(problem == FileViewerCopy.Problem(title: title, detail: detail))
+    #expect(!problem.detail.contains("index.md"))
+  }
+
+  @Test("any other error keeps its own sentence under the generic title")
+  func otherProblem() {
+    let error = AppError.notConnected(host: "devbox")
+    let problem = FileViewerCopy.problem(for: error)
+    #expect(problem.title == FileViewerCopy.cannotRead)
+    #expect(problem.detail == error.errorDescription)
   }
 
   @Test(

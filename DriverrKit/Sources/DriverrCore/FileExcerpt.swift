@@ -85,7 +85,9 @@ public struct FileExcerpt: Hashable, Sendable {
   /// The checks run in order: missing, then a folder, then not a regular file (`head` on a
   /// FIFO would wait forever), then not readable. The marker is printed after a line break,
   /// so a banner with no final newline does not glue onto it. `wc -c` reads from standard
-  /// input, so it prints no file name.
+  /// input, so it prints no file name. `tr` runs under `LC_ALL=C`: under a UTF-8 locale BSD
+  /// `tr` stops at the first byte that is not UTF-8, counts no NUL, and a binary file reads
+  /// as text. `FileExcerptShellTests` runs the script under a UTF-8 locale.
   public static func command(for path: String) -> String {
     let script =
       "f=\(DirectoryListing.cdArgument(path)); "
@@ -95,7 +97,7 @@ public struct FileExcerpt: Hashable, Sendable {
       + "if [ ! -r \"$f\" ]; then exit \(Exit.unreadable); fi; "
       + "printf '\\n%s\\n' \(marker); "
       + "wc -c < \"$f\"; "
-      + "n=$(head -c \(binaryProbeBytes) -- \"$f\" | tr -dc '\\000' | wc -c); "
+      + "n=$(head -c \(binaryProbeBytes) -- \"$f\" | LC_ALL=C tr -dc '\\000' | wc -c); "
       + "if [ $n -gt 0 ]; then echo binary; else echo text; head -c \(byteLimit) -- \"$f\"; fi"
     return LoginShell.posix(script)
   }
@@ -225,13 +227,44 @@ public enum FileViewerCopy {
     truncated(size: size) + " The edited lines are not in that part."
   }
 
+  /// A problem's short title and its sentence, drawn as a `ContentUnavailableView`'s label
+  /// and description. The sentence names no path: the sheet's subtitle already does.
+  public struct Problem: Hashable, Sendable {
+    public let title: String
+    public let detail: String
+  }
+
+  /// What the viewer says when the file could not be read.
+  public static func problem(for error: AppError) -> Problem {
+    guard case let .fileUnavailable(_, reason) = error else {
+      return Problem(title: cannotRead, detail: error.errorDescription ?? "")
+    }
+    switch reason {
+    case .missing:
+      return Problem(title: "File Not Found", detail: "The agent may have moved or deleted it.")
+    case .folder:
+      return Problem(title: "Not a File", detail: "This path is a folder.")
+    case .notRegularFile:
+      return Problem(
+        title: "Not a Regular File",
+        detail: "Driverr reads only regular files, not devices, pipes or sockets.")
+    case .unreadable:
+      return Problem(title: cannotRead, detail: "Check that you can read it on this host.")
+    }
+  }
+
+  /// The title for a read that failed for any reason but a named one.
+  public static let cannotRead = "Cannot Read File"
+
   /// What the viewer says instead of a binary file's bytes.
-  public static func binary(size: Int) -> String {
-    "This file is not text (\(PaneAttachmentCopy.size(size))), so Driverr does not show it."
+  public static func binary(size: Int) -> Problem {
+    Problem(
+      title: "Not a Text File",
+      detail: "\(PaneAttachmentCopy.size(size)). Driverr shows text files only.")
   }
 
   /// An empty file, which has no lines to draw.
-  public static let empty = "This file is empty."
+  public static let empty = Problem(title: "Empty File", detail: "This file has no lines to show.")
 
   /// The notice's spoken words for a line the edit wrote, after the line's own text.
   public static let editedLine = "edited"

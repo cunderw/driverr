@@ -756,6 +756,7 @@ final class TerminalSceneModel {
     isShowingPaneSheet = false
     isShowingSubagentSheet = false
     isShowingSettings = false
+    fileViewing = nil
     paneThumbnails?.close()
     reconnectWork?.cancel()
     reconnectWork = nil
