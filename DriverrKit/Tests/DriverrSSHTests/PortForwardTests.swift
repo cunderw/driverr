@@ -195,9 +195,117 @@ struct PortForwardTests {
     #expect(failure == .portUnreachable(host: "workbox", port: 3000))
     await forwarder.close()
   }
+
+  @Test("closing the forwarder does not wait for a channel the host has not answered yet")
+  func aCloseDoesNotWaitForAParkedOpen() async throws {
+    let fake = FakeSSHTransport()
+    try await fake.connect(
+      to: DriverrCore.Host(name: "fake", hostname: "workbox", username: "carson"),
+      hostKeyValidator: TrustingValidator())
+    try await fake.authenticate(.password("x"))
+    let transport = HoldingTransport(inner: fake)
+    let forwarder = try await PortForwarder.open(port: 3000, over: transport)
+    let client = try await TCPClient.connect(port: forwarder.localPort)
+    try await waitUntil("the client's open is held") { transport.heldCount == 1 }
+
+    // Whatever happens below, the held open is let go, so a failure cannot park the run.
+    defer { transport.release() }
+
+    // The host has not answered the client's channel, and closing must not wait for it. An
+    // unstructured task, because a task group would wait for a close that never returns.
+    let closed = ClosedFlag()
+    Task {
+      await forwarder.close()
+      closed.set()
+    }
+    try await waitUntil("the close returns with the open still held") { closed.isSet }
+    #expect(transport.releasedCount == 0)
+    #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
+
+    // When the answer comes, the late channel is closed, not left open.
+    transport.release()
+    try await waitUntil("the late channel is opened and closed") {
+      transport.releasedCount == 1
+    }
+    let fakeOpen = try await within(.seconds(5)) {
+      while true {
+        let opened = await fake.forwardedPorts.count
+        let open = await fake.openForwardCount
+        if opened >= 2, open == 0 { return open }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+    }
+    #expect(fakeOpen == 0)
+  }
 }
 
 // MARK: - Helpers
+
+/// Set once, read from any thread.
+private final class ClosedFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = false
+  var isSet: Bool { lock.withLock { value } }
+  func set() { lock.withLock { value = true } }
+}
+
+/// Passes everything to the fake, but holds every forward after the probe until released,
+/// as a host that has not answered the channel open yet.
+private final class HoldingTransport: SSHTransport, @unchecked Sendable {
+  private let inner: FakeSSHTransport
+  private let lock = NSLock()
+  private var opens = 0
+  private var held: [CheckedContinuation<Void, Never>] = []
+  private var released = 0
+
+  init(inner: FakeSSHTransport) {
+    self.inner = inner
+  }
+
+  var heldCount: Int { lock.withLock { held.count } }
+  var releasedCount: Int { lock.withLock { released } }
+
+  func release() {
+    let waiting = lock.withLock {
+      let waiting = held
+      held = []
+      return waiting
+    }
+    for continuation in waiting { continuation.resume() }
+  }
+
+  func directTCPIP(port: Int) async throws -> any ForwardedChannel {
+    let isProbe = lock.withLock {
+      opens += 1
+      return opens == 1
+    }
+    if !isProbe {
+      await withCheckedContinuation { continuation in
+        lock.withLock { held.append(continuation) }
+      }
+    }
+    let channel = try await inner.directTCPIP(port: port)
+    if !isProbe { lock.withLock { released += 1 } }
+    return channel
+  }
+
+  func connect(to host: DriverrCore.Host, hostKeyValidator: any HostKeyValidator) async throws {
+    try await inner.connect(to: host, hostKeyValidator: hostKeyValidator)
+  }
+  func authenticate(_ method: SSHAuthMethod) async throws { try await inner.authenticate(method) }
+  func ptyChannel(size: TerminalSize) async throws -> any PTYChannel {
+    try await inner.ptyChannel(size: size)
+  }
+  func execChannel(command: String) async throws -> CommandResult {
+    try await inner.execChannel(command: command)
+  }
+  func execStream(command: String) async throws -> any ExecStream {
+    try await inner.execStream(command: command)
+  }
+  func disconnect() async { await inner.disconnect() }
+  var disconnections: AsyncStream<AppError> { get async { await inner.disconnections } }
+  var authenticationBanners: AsyncStream<String> { get async { await inner.authenticationBanners } }
+}
 
 private struct TrustingValidator: HostKeyValidator {
   func validate(_ key: SSHHostKey, for host: DriverrCore.Host) async -> HostKeyDecision { .trust }

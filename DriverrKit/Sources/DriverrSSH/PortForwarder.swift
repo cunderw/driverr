@@ -129,7 +129,7 @@ public final class PortForwarder: Sendable {
   ) async {
     let forwarded: any ForwardedChannel
     do {
-      forwarded = try await transport.directTCPIP(port: port)
+      forwarded = try await openForwarded(port: port, over: transport)
     } catch {
       if !state.isClosed {
         failures.yield(
@@ -172,6 +172,72 @@ public final class PortForwarder: Sendable {
     await forwarded.close()
     child.close(promise: nil)
     state.finished(child, forwarded: forwarded)
+  }
+}
+
+/// Opens a forwarded channel, or gives up when the relay is cancelled.
+///
+/// The open waits for the host's answer and does not see cancellation, so a `close()` that
+/// awaited it would wait as long as the host takes. On cancellation this throws at once, and
+/// a channel the host answers later is closed when it arrives.
+private func openForwarded(port: Int, over transport: any SSHTransport) async throws
+  -> any ForwardedChannel
+{
+  let race = OpenRace()
+  return try await withTaskCancellationHandler {
+    try await withCheckedThrowingContinuation { continuation in
+      race.start(continuation)
+      Task {
+        do {
+          let channel = try await transport.directTCPIP(port: port)
+          if !race.finish(.success(channel)) { await channel.close() }
+        } catch {
+          race.finish(.failure(error))
+        }
+      }
+    }
+  } onCancel: {
+    race.finish(.failure(CancellationError()))
+  }
+}
+
+/// One open's outcome, delivered once: by the host's answer or by cancellation, whichever is
+/// first.
+private final class OpenRace: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<any ForwardedChannel, any Error>?
+  /// An outcome that came before `start`, as a cancellation can.
+  private var early: Result<any ForwardedChannel, any Error>?
+  private var isDone = false
+
+  func start(_ continuation: CheckedContinuation<any ForwardedChannel, any Error>) {
+    let outcome: Result<any ForwardedChannel, any Error>? = lock.withLock {
+      if let early {
+        isDone = true
+        return early
+      }
+      self.continuation = continuation
+      return nil
+    }
+    if let outcome { continuation.resume(with: outcome) }
+  }
+
+  /// Delivers `outcome`, and answers `false` when another outcome was delivered first.
+  @discardableResult
+  func finish(_ outcome: Result<any ForwardedChannel, any Error>) -> Bool {
+    let (delivered, waiting): (Bool, CheckedContinuation<any ForwardedChannel, any Error>?) =
+      lock.withLock {
+        guard !isDone, early == nil else { return (false, nil) }
+        guard let continuation else {
+          early = outcome
+          return (true, nil)
+        }
+        isDone = true
+        self.continuation = nil
+        return (true, continuation)
+      }
+    waiting?.resume(with: outcome)
+    return delivered
   }
 }
 
