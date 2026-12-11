@@ -363,9 +363,9 @@ struct PortPreviewSheetLifetimeTests {
   func aSizeClassChangeKeepsTheForward() async throws {
     let (model, harness, window) = try await shownPage()
     harness.isRegularWidth = true
-    // A close runs in a `Task` from `onDisappear`, so give it turns to land in.
-    for _ in 0..<30 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-    await Task.yield()
+    // A close runs in a `Task` from `onDisappear`. A sleep yields the main actor, so the
+    // update and any such task run. A wait for something that must not happen needs a window.
+    try await Task.sleep(for: .milliseconds(500))
     #expect(!model.isClosed)
     #expect(model.isForwarding)
     harness.isShown = false
