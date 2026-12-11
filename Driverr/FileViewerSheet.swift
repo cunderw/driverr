@@ -215,8 +215,14 @@ struct FileLinesView: View {
   let font: Font
   let highlight: Color
 
-  /// How many lines show above the focus, so the edit is read in its place.
-  static let contextAbove = 3
+  /// Where the first edited line rests: a quarter of the way down, so the lines above it
+  /// show it in its place. At the leading edge, so a long line does not move the view
+  /// sideways.
+  ///
+  /// A fraction, not a line count above the focus, because a position aligns to the scroll
+  /// view's frame, which runs under the navigation bar: a target at the top edge rested
+  /// behind the bar's glass. Near the file's start the scroll stops at the top.
+  static let focusAnchor = UnitPoint(x: 0, y: 0.25)
 
   @State private var position = ScrollPosition(idType: Int.self)
   /// The visible width, so a short line's band still reaches the right edge.
@@ -238,9 +244,8 @@ struct FileLinesView: View {
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
     .onAppear {
       guard let focus else { return }
-      // Unwrapped: an Optional id compiles and matches nothing. Leading, so a long line does
-      // not move the view sideways.
-      position.scrollTo(id: max(1, focus.lowerBound - Self.contextAbove), anchor: .topLeading)
+      // Unwrapped: an Optional id compiles and matches nothing.
+      position.scrollTo(id: focus.lowerBound, anchor: Self.focusAnchor)
     }
   }
 
