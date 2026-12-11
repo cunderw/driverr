@@ -98,8 +98,10 @@ struct PortPreviewSheet: View {
       openSection
     }
     .navigationTitle("Open a Port")
-    // The number pad comes up with the field, so a port can be typed at once.
-    .onAppear { if model.phase == .choosingPort { isPortFocused = true } }
+    // On the phone the number pad comes up with the field, so a port can be typed at once.
+    // Not on iPad: there the pad is a popover, and the first tap outside it, on Open, only
+    // closes the pad (measured on `Driverr iPad`).
+    .onAppear { if model.phase == .choosingPort, !isRegularWidth { isPortFocused = true } }
     .toolbar {
       ToolbarItem(placement: .cancellationAction) {
         // Enabled while opening: a host that never answers must not hold the sheet. A close
