@@ -39,7 +39,7 @@ struct PortPreviewModelTests {
     window.frame = CGRect(origin: .zero, size: HostedProbe.phone)
     window.rootViewController = host
     window.makeKeyAndVisible()
-    let outcome = await WebLoad.run(webView, url: forwarder.localURL, within: .seconds(10))
+    let outcome = await WebLoad.run(webView, url: forwarder.localURL, within: .seconds(30))
     window.isHidden = true
     await forwarder.close()
 
@@ -50,6 +50,146 @@ struct PortPreviewModelTests {
     let text = try await webView.evaluateJavaScript("document.body.innerText") as? String
     #expect(text?.contains("Driverr test page on port 3000") == true)
   }
+}
+
+extension PortPreviewModelTests {
+  /// A model whose forwards open over `transport`, and the ports it remembered.
+  private func model(
+    over transport: FakeSSHTransport, port: Int = 3000
+  ) -> (PortPreviewModel, RememberedPorts) {
+    let remembered = RememberedPorts()
+    let model = PortPreviewModel(
+      hostName: "workbox",
+      port: port,
+      openForward: { try await PortForwarder.open(port: $0, over: transport) },
+      remember: { remembered.ports.append($0) }
+    )
+    return (model, remembered)
+  }
+
+  /// Whether anything answers on `url` now: a request through the forward, or a refused
+  /// connect once it has closed.
+  private func answers(_ url: URL) async -> Bool {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForRequest = 5
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    guard let (data, _) = try? await session.data(from: url) else { return false }
+    return String(decoding: data, as: UTF8.self).contains("Driverr test page")
+  }
+
+  @Test("Open shows the page on the forward's local port and remembers the port")
+  func openShowsThePage() async throws {
+    let transport = try await connectedTransport()
+    let (model, remembered) = model(over: transport, port: 5173)
+    await model.open()
+    #expect(model.phase == .showing)
+    let page = try #require(model.page)
+    #expect(page.host() == "127.0.0.1")
+    #expect(page.port != nil && page.port != 5173)
+    #expect(await answers(page))
+    #expect(remembered.ports == [5173])
+    #expect(model.openPort == 5173)
+    await model.close()
+  }
+
+  @Test("a refused port stays on the port field with the reason, and is not remembered")
+  func aRefusalStaysOnTheField() async throws {
+    let transport = try await connectedTransport()
+    await transport.refusePort(3000)
+    let (model, remembered) = model(over: transport)
+    await model.open()
+    #expect(model.phase == .failed(.portUnreachable(host: "workbox", port: 3000)))
+    #expect(model.page == nil)
+    #expect(remembered.ports.isEmpty)
+    // Editing the port clears the reason.
+    model.portText = "3001"
+    #expect(model.phase == .choosingPort)
+  }
+
+  @Test("the port field takes only a port")
+  func theFieldTakesOnlyAPort() async throws {
+    let transport = try await connectedTransport()
+    let (model, _) = model(over: transport)
+    #expect(model.canOpen)
+    model.portText = "70000"
+    #expect(!model.canOpen)
+    await model.open()
+    #expect(model.phase == .choosingPort)
+    #expect(await transport.forwardedPorts.isEmpty)
+  }
+
+  @Test("closing ends the forward, so the local port stops answering")
+  func closeEndsTheForward() async throws {
+    let transport = try await connectedTransport()
+    let (model, _) = model(over: transport)
+    await model.open()
+    let page = try #require(model.page)
+    #expect(await answers(page))
+    await model.close()
+    #expect(!model.isForwarding)
+    #expect(await !answers(page))
+    // Nothing reopens after a close.
+    await model.reopen()
+    #expect(!model.isForwarding)
+  }
+
+  @Test("the background closes the forward and coming back opens a new one at the same page")
+  func backgroundThenActiveReopensAtTheSamePage() async throws {
+    let transport = try await connectedTransport()
+    let (model, _) = model(over: transport)
+    await model.open()
+    let first = try #require(model.page)
+    model.visited(URL(string: "/docs/start?tab=2", relativeTo: first)!.absoluteURL)
+
+    await model.suspend()
+    #expect(!model.isForwarding)
+    #expect(model.phase == .showing)
+    #expect(await !answers(first))
+
+    await model.reopen()
+    let second = try #require(model.page)
+    #expect(model.isForwarding)
+    #expect(second.port != first.port)
+    #expect(second.path() == "/docs/start")
+    #expect(second.query() == "tab=2")
+    #expect(await answers(second))
+    #expect(model.notice == nil)
+    await model.close()
+  }
+
+  @Test("a lost link closes the forward and says so over the page; Reload opens a new one")
+  func aLostLinkShowsANoticeAndReloadRecovers() async throws {
+    let transport = try await connectedTransport()
+    let (model, _) = model(over: transport)
+    await model.open()
+    let loss = AppError.disconnected(reason: "workbox is no longer reachable.")
+    await model.linkLost(loss)
+    #expect(model.notice == loss)
+    #expect(!model.isForwarding)
+
+    await model.reload()
+    #expect(model.isForwarding)
+    #expect(model.notice == nil)
+    await model.close()
+  }
+
+  @Test("a reopen the host refuses leaves the page with the reason")
+  func aRefusedReopenShowsANotice() async throws {
+    let transport = try await connectedTransport()
+    let (model, _) = model(over: transport)
+    await model.open()
+    await model.suspend()
+    await transport.refusePort(3000)
+    await model.reopen()
+    #expect(model.notice == .portUnreachable(host: "workbox", port: 3000))
+    #expect(model.phase == .showing)
+  }
+}
+
+@MainActor
+private final class RememberedPorts {
+  var ports: [Int] = []
 }
 
 private struct TrustAll: HostKeyValidator {

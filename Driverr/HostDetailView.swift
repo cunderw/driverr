@@ -44,6 +44,9 @@ struct HostDetailView: View {
   /// toolbar button and the empty session's row.
   private let onNewAgent: ((DriverrCore.Host) -> Void)?
 
+  /// Asks the root to put the port preview up, for `onEdit`'s reason. `nil` hides the row.
+  private let onOpenPortPreview: ((DriverrCore.Host) -> Void)?
+
   /// Whether this screen is up because the user tapped the host's row. Only then did the
   /// user start the connect, and only then may it offer the hooks. A restored launch, a Live
   /// Activity, a notification and a URL connect with nobody having asked.
@@ -60,6 +63,7 @@ struct HostDetailView: View {
     onInstallHooks: ((DriverrCore.Host) -> Void)? = nil,
     onInstallKey: ((DriverrCore.Host) -> Void)? = nil,
     onNewAgent: ((DriverrCore.Host) -> Void)? = nil,
+    onOpenPortPreview: ((DriverrCore.Host) -> Void)? = nil,
     offersHooksOnConnect: Bool = false,
     isSidebarCollapsed: Bool = false
   ) {
@@ -69,6 +73,7 @@ struct HostDetailView: View {
     self.onInstallHooks = onInstallHooks
     self.onInstallKey = onInstallKey
     self.onNewAgent = onNewAgent
+    self.onOpenPortPreview = onOpenPortPreview
     self.offersHooksOnConnect = offersHooksOnConnect
     self.isSidebarCollapsed = isSidebarCollapsed
   }
@@ -180,6 +185,19 @@ struct HostDetailView: View {
                 }
                 .accessibilityIdentifier("host.installKey")
               }
+            }
+          }
+          // In its own section after the set-up rows, so nothing above it moves.
+          if let onOpenPortPreview {
+            Section {
+              Button {
+                onOpenPortPreview(host)
+              } label: {
+                Label("Open a Port", systemImage: "globe")
+              }
+              .accessibilityIdentifier("host.portPreview")
+            } footer: {
+              Text("See a dev server on this host, carried over the SSH connection.")
             }
           }
         }

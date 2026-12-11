@@ -131,6 +131,15 @@ final class ConnectionModel {
     return environment.makeHostCommandRunner(coordinator)
   }
 
+  /// Starts a local listener that reaches `port` on this host, for the port preview. The
+  /// caller closes it. See `PortForwarder`.
+  func openPortForward(port: Int) async throws -> PortForwarder {
+    guard phase == .connected, let coordinator else {
+      throw AppError.notConnected(host: host.displayName)
+    }
+    return try await coordinator.openForward(port: port)
+  }
+
   /// Checks each integration on the host and offers the first one the policy says to.
   ///
   /// Only after a connect the user started, so `HostDetailView` calls this and `connect`

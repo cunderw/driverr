@@ -214,6 +214,8 @@ struct AppEnvironment {
           // Tailscale SSH's check mode on the way back. See `isSigningInOnReconnect`.
           authenticationBanner: holdsForSignIn ? signInBanner : nil,
           authenticationHold: holdsForSignIn ? .seconds(600) : nil,
+          // A host with nothing on the port preview's default port. See `isPreviewPortRefused`.
+          refusedPorts: isPreviewPortRefused ? [PortEntry.defaultPort] : [],
           // The app supplies herdr-shaped frames, because `DriverrSSH` must not learn herdr's
           // protocol, and the bridge command carries `--cols`/`--rows`, so it cannot be keyed.
           // Observers answer too, or a warm pane would look like a cold open when switched to.
@@ -385,6 +387,12 @@ struct AppEnvironment {
   /// install fails with the message a real host gives.
   static var isKeyInstallFailing: Bool {
     ProcessInfo.processInfo.arguments.contains("-uiTestingKeyInstallFails")
+  }
+
+  /// `-uiTestingPortRefused`: nothing listens on the port preview's default port, so Open
+  /// shows the refusal. Every other port answers with the fake's page.
+  static var isPreviewPortRefused: Bool {
+    ProcessInfo.processInfo.arguments.contains("-uiTestingPortRefused")
   }
 
   /// `-uiTestingKeyLoginRefused`: the fake transport refuses every private key but accepts

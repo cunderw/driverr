@@ -115,6 +115,7 @@ public actor FakeSSHTransport: SSHTransport {
     authenticationBanner: String? = nil,
     authenticationHold: Duration? = nil,
     refusalClosesTheConnection: Bool = false,
+    refusedPorts: Set<Int> = [],
     streamResponder: (@Sendable (String) -> Data?)? = nil,
     onStreamClose: (@Sendable (String) -> Void)? = nil,
     onActivity: (@Sendable () -> Void)? = nil
@@ -132,6 +133,7 @@ public actor FakeSSHTransport: SSHTransport {
     self.authenticationBanner = authenticationBanner
     self.authenticationHold = authenticationHold
     self.refusalClosesTheConnection = refusalClosesTheConnection
+    self.refusedPorts = refusedPorts
     self.streamResponder = streamResponder
     self.onStreamClose = onStreamClose
     self.onActivity = onActivity
