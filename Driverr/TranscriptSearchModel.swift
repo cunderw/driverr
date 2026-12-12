@@ -332,3 +332,21 @@ extension TranscriptSearchModel {
     return (searchable, unconnected)
   }
 }
+
+extension TerminalPresenter {
+  /// A search result opens its pane on the chat, and the pane remembers chat, as Reply does.
+  /// The composer is not focused: the reader came to read.
+  ///
+  /// Through the pane switcher's cross-host pick, which does nothing for a host whose link
+  /// has gone since the search. `show(.chat)` first, because it switches only a pane not
+  /// already on chat. Then `remember`, because `show` records nothing for a pane that was
+  /// already on chat, and Reply records chat under either setting.
+  func openSearchResult(_ hit: TranscriptSearchHit) {
+    present(hostID: hit.hostID, paneID: hit.paneID)
+    guard let scene = request?.scene, scene.host.id == hit.hostID,
+      scene.current == .pane(id: hit.paneID), scene.hasChatSurface(for: scene.current)
+    else { return }
+    scene.show(.chat)
+    scene.model.surfaces.remember(.chat, for: hit.paneID)
+  }
+}

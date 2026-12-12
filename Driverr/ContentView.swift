@@ -844,17 +844,9 @@ struct ContentView: View {
       transcriptQuery, hosts: inputs.hosts, unconnectedHosts: inputs.unconnected)
   }
 
-  /// A result opens its pane on the chat, as Reply does, through the pane switcher's
-  /// cross-host pick, which does nothing for a host whose link has gone since.
-  ///
-  /// `show(.chat)` records chat for the pane, as any switch does (`PaneSurfaceMemory`). The
-  /// composer is not focused: the reader came to read.
+  /// See `TerminalPresenter.openSearchResult(_:)`.
   private func openSearchResult(_ hit: TranscriptSearchHit) {
-    terminalPresenter.present(hostID: hit.hostID, paneID: hit.paneID)
-    guard let scene = terminalPresenter.request?.scene, scene.host.id == hit.hostID,
-      scene.current == .pane(id: hit.paneID), scene.hasChatSurface(for: scene.current)
-    else { return }
-    scene.show(.chat)
+    terminalPresenter.openSearchResult(hit)
   }
 
   // MARK: - Hardware keys
