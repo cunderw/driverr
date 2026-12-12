@@ -668,6 +668,9 @@ final class PaneTranscriptModel {
     isRefreshing = false
     lastPagingError = nil
     pendingTurn = nil
+    // A reveal belongs to the page being thrown away.
+    revealRequest = nil
+    unreachedMatch = nil
     resolvedFrom = nil
     lastFetchedAt = nil
     // The baseline belongs to the page being thrown away.
@@ -747,8 +750,118 @@ final class PaneTranscriptModel {
   /// Whether the paging row says a search match is further back than the page.
   var isMatchFurtherBack: Bool { unreachedMatch != nil }
 
+  /// Process-wide, because one chat coordinator survives a pane switch and two panes can hold
+  /// the same turn ids. See `ChatReveal`.
+  private static var lastRevealSerial = 0
+
   /// Opens the conversation at a search match.
-  func reveal(_ target: RevealTarget) {}
+  ///
+  /// - A page on screen that already holds the turn publishes `revealRequest` at once, with no
+  ///   round trip. On iPad that is the same update as the pane switch.
+  /// - Otherwise the reach runs as this model's load (`reach(_:)`). A page already on screen
+  ///   stays there, as under Load more; a cold pane shows its spinner.
+  /// - An open sub-agent closes first, because the match is in the pane's own file.
+  ///
+  /// The request is published only once the page holding the turn has landed. An anchor the
+  /// snapshot does not hold leaves the offset alone, which shows the oldest turn.
+  func reveal(_ target: RevealTarget) {
+    guard subagent == nil else { return }
+    closeAllSubagents()
+    revealRequest = nil
+    unreachedMatch = nil
+    if case .ready(let source, let page) = state, !hasMovedOn,
+      source.file.path == target.filePath,
+      let id = TranscriptReach.turn(matching: target.recordID, in: page.turns)
+    {
+      publishReveal(.turn(id))
+      return
+    }
+    currentLoad?.cancel()
+    lastPagingError = nil
+    if case .ready = state {
+      isPagingBack = true
+    } else {
+      state = .loading
+    }
+    currentLoad = Task { [weak self] in await self?.reach(target) }
+  }
+
+  /// Reads pages until one holds the match, then lands it and publishes the reveal.
+  ///
+  /// The file is the page's own when one is on screen and the pane has not moved on, or else a
+  /// fresh resolve, as `fetch` does. A different file from the search's means the session moved
+  /// on, and the page lands at its end with nothing revealed. `TranscriptReach` owns the sizes
+  /// and the stops; the reached size stays in `turnsWanted`, so later quiet re-reads keep the
+  /// turn in the page. `invalidate()` resets it.
+  private func reach(_ target: RevealTarget) async {
+    let asked = Inputs(pane)
+    var quietly = false
+    if case .ready = state { quietly = true }
+    do {
+      let source: TranscriptSource
+      var keepingPick = true
+      if case .ready(let held, _) = state, !hasMovedOn {
+        source = held
+      } else {
+        let resolution = try await reader.resolve(for: pane, pick: pick)
+        guard let resolved = resolution.source else {
+          if !Task.isCancelled { isPagingBack = false }
+          settle(.unavailable(resolution), resolvedFrom: asked, keepingPick: false, quietly: quietly)
+          return
+        }
+        source = resolved
+        keepingPick = resolved.provenance == .chosenByHand
+      }
+      let reached = try await read(source.file, reaching: target)
+      guard !Task.isCancelled else { return }
+      isPagingBack = false
+      turnsWanted = reached.wanted
+      settle(.ready(source, reached.page), resolvedFrom: asked, keepingPick: keepingPick)
+      switch reached.step {
+      case .found(let id): publishReveal(.turn(id))
+      case .outOfReach:
+        unreachedMatch = target
+        publishReveal(.startOfPage)
+      case .notATurn, .widen, nil: break
+      }
+      loadSubagentListIfNeeded()
+    } catch {
+      guard !Task.isCancelled else { return }
+      isPagingBack = false
+      let failure =
+        (error as? AppError) ?? .transcriptUnreadable(reason: "The session file could not be read.")
+      settle(.failed(failure), resolvedFrom: asked, quietly: quietly)
+    }
+  }
+
+  /// The page a reveal lands, the size it asked for, and the reach's last step. `step` is `nil`
+  /// when the file is not the search's, read at the page size already held.
+  private func read(_ file: TranscriptFile, reaching target: RevealTarget) async throws
+    -> (page: Transcript, wanted: Int, step: TranscriptReach.Step?)
+  {
+    guard file.path == target.filePath else {
+      return (try await reader.read(file, turns: turnsWanted), turnsWanted, nil)
+    }
+    var wanted = TranscriptReach.firstAsk(
+      speechRecordsAfter: target.speechRecordsAfter, agent: file.agent, holding: turnsWanted)
+    var previous: Int?
+    while true {
+      let page = try await reader.read(file, turns: wanted)
+      let step = TranscriptReach.step(
+        page: page, asked: wanted, previousTurnCount: previous, recordID: target.recordID,
+        recordedAt: target.recordedAt)
+      guard case .widen(let more) = step, !Task.isCancelled else {
+        return (page, wanted, step)
+      }
+      previous = page.turns.count
+      wanted = more
+    }
+  }
+
+  private func publishReveal(_ place: ChatReveal.Place) {
+    Self.lastRevealSerial += 1
+    revealRequest = ChatReveal(serial: Self.lastRevealSerial, place: place)
+  }
 
   /// The chat applied `serial`; nothing more is asked of it.
   func consumeReveal(_ serial: Int) {
@@ -789,6 +902,14 @@ final class PaneTranscriptModel {
       // This path bypasses `settle`, so it repeats the render rebuild. Without it the older
       // turns have no render, and a newest turn that grew meanwhile keeps stale blocks.
       render = TranscriptRender.rendering(wider.turns, reusing: render)
+      // The paging row said the match is further back and offered this page. Once a page holds
+      // it, the chat goes to it and the row stops saying so.
+      if let unreached = unreachedMatch, unreached.filePath == source.file.path,
+        let id = TranscriptReach.turn(matching: unreached.recordID, in: wider.turns)
+      {
+        unreachedMatch = nil
+        publishReveal(.turn(id))
+      }
     } catch {
       guard !Task.isCancelled else { return }
       turnsWanted = max(TranscriptReader.defaultTurns, wanted - TranscriptPaging.defaultIncrement)
@@ -966,6 +1087,10 @@ final class PaneTranscriptModel {
       lastProbe = Probe(
         path: source.file.path, modified: nil, sizeInBytes: source.file.sizeInBytes)
       retirePendingTurn(against: transcript)
+      // The note names a match in one file. A page from another is another session.
+      if let unreachedMatch, unreachedMatch.filePath != source.file.path {
+        self.unreachedMatch = nil
+      }
       // Reuse is keyed on id and text, so only a changed turn re-parses. Guarded on `==`,
       // which is cheap because unchanged values share storage.
       let rendered = TranscriptRender.rendering(transcript.turns, reusing: render)
