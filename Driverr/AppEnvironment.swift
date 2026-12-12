@@ -1526,7 +1526,7 @@ struct AppEnvironment {
   private static var conversationFixture: FakeTranscriptHost {
     if isTranscriptTruncated { return truncatedTranscript }
     if isTranscriptAmbiguous { return ambiguousTranscript }
-    if isTranscriptPaged { return pagedTranscript }
+    if isTranscriptPaged { return isRevealOutOfReach ? pagedBeyondReach : pagedTranscript }
     if isTranscriptBusy { return busyTranscript }
     if isTranscriptStalled { return stalledTranscript }
     if isTranscriptBounded { return boundedTurnTranscript }
@@ -1789,6 +1789,17 @@ struct AppEnvironment {
     fileSizeInBytes: 40_000_000
   )
 
+  /// The paged conversation in a file that claims 300 MB, for `-uiTestingRevealOutOfReach`.
+  ///
+  /// With reads held to sixty records, a 40 MB file is passed by the ladder's top rung, and
+  /// the reader then takes the page for the whole file: the match is "not a turn" and the chat
+  /// opens at the end. At 300 MB no rung reaches the front, so the page stops short.
+  static let pagedBeyondReach = FakeTranscriptHost(
+    sessionID: "3f8c1d20-0000-4000-8000-000000000002",
+    turns: longConversation,
+    fileSizeInBytes: 300_000_000
+  )
+
   /// Ninety turns, because `TranscriptReader.ladder` bounds a six-turn request at
   /// `max(60, turns * 6)` records. Under sixty, the first page is the whole file and paging
   /// prepends nothing. Ninety puts the first page (60) short of the file and the second (120)
@@ -1806,11 +1817,12 @@ struct AppEnvironment {
       ]
     }
 
-  /// `-uiTestingRevealOutOfReach`: every page read is held to the first page's records, so a
-  /// search match older than the first page can never be reached. With
-  /// `-uiTestingPagedTranscript`, a reveal of an early turn widens, gains nothing and opens at
-  /// the top of the page, where the paging row says the match is further back. `FakeTranscriptHost`
-  /// honours whatever record bound it is asked for, so without this every match is reachable.
+  /// `-uiTestingRevealOutOfReach`: every page read is held to the first page's records, in a
+  /// file too large for the ladder to reach the front of (`pagedBeyondReach`), so a search
+  /// match older than the first page can never be reached. With `-uiTestingPagedTranscript`,
+  /// a reveal of an early turn stops short and opens at the top of the page, where the paging
+  /// row says the match is further back. `FakeTranscriptHost` honours whatever record bound it
+  /// is asked for, so without this every match is reachable.
   static var isRevealOutOfReach: Bool {
     ProcessInfo.processInfo.arguments.contains("-uiTestingRevealOutOfReach")
   }
