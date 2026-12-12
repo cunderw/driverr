@@ -97,8 +97,14 @@ struct TranscriptMarkdownView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
+  /// The text as drawn: a path link underlined, so colour is not its only signal, then the
+  /// search query in bold. Underline, not weight, because bold is the search's mark. A web
+  /// link is left as it is.
   private func emphasized(_ text: AttributedString) -> AttributedString {
-    emphasis.map { $0.emphasized(text) } ?? text
+    let linked = text.transformingAttributes(\.link, \.swiftUI.underlineStyle) { link, underline in
+      if link.value.flatMap(FileLink.init(url:)) != nil { underline.value = .single }
+    }
+    return emphasis.map { $0.emphasized(linked) } ?? linked
   }
 
   private static func headingFont(level: Int) -> Font {
