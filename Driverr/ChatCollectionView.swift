@@ -499,8 +499,9 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// reader may spend.
     private var hasReported = false
 
-    /// The last value sent to `onReaderState`, so SwiftUI hears only transitions.
-    private var reportedReaderState: ChatReaderState?
+    /// The last value sent to `onReaderState`, so SwiftUI hears only transitions. Readable for
+    /// the hosted tests, which cannot run the main-actor task that sends it.
+    private(set) var reportedReaderState: ChatReaderState?
 
     /// The SwiftUI slot's height. See `applyInsets`.
     var visibleHeight: CGFloat = 0

@@ -110,14 +110,6 @@ private final class SpikeSlot {
   var height: CGFloat = 0
 }
 
-/// Every reader state the owner told SwiftUI, through the fixture, as `PaneChatView` hears it.
-/// Through the fixture because each SwiftUI update hands the coordinator the fixture's closure
-/// again, so one set on the coordinator is replaced by the next update.
-@MainActor
-private final class ReaderStates {
-  var told: [ChatReaderState] = []
-}
-
 /// Where the composer's bar is, in window coordinates, reported on every layout pass.
 /// `measuredFrame` reports once, so a case that resizes its window would read a stale edge.
 ///
@@ -433,14 +425,6 @@ struct ChatCollectionViewTests {
     }
   }
 
-  /// `pump(until:)`, suspending between passes so main-actor tasks the owner queued can run.
-  private func pumpAwaiting(until condition: () -> Bool, budget: Int = 40) async {
-    for _ in 0..<budget {
-      if condition() { return }
-      try? await Task.sleep(for: .milliseconds(10))
-    }
-  }
-
   /// What the owner derives `contentInset.bottom` from: the scroll view's real bounds minus the
   /// SwiftUI slot it was placed in.
   private func collectionInset(in window: UIWindow) -> CGFloat? {
@@ -474,8 +458,7 @@ struct ChatCollectionViewTests {
     ignoringBottomSafeArea: Bool = true,
     bottomInset: CGFloat = 0,
     wrappingInAClearSlot: Bool = false,
-    readings: SwiftUIInsetReadings = SwiftUIInsetReadings(),
-    states: ReaderStates = ReaderStates()
+    readings: SwiftUIInsetReadings = SwiftUIInsetReadings()
   ) -> (Measured, UIWindow) {
     let turns = spikeTranscript()
     var composer = CGRect.zero
@@ -487,7 +470,6 @@ struct ChatCollectionViewTests {
         ignoresBottomSafeArea: ignoringBottomSafeArea,
         bottomInset: bottomInset,
         wrapsInClearSlot: wrappingInAClearSlot,
-        onReaderState: { states.told.append($0) },
         onComposer: { composer = $0 },
         readings: readings
       ),
@@ -706,15 +688,16 @@ struct ChatCollectionViewTests {
   /// 7. A search result's reveal holds its turn at the top, wins over a jump in the same
   ///    update, and tells SwiftUI to show jump-to-latest without asking for older turns.
   ///
-  /// Async only for 7: the owner tells SwiftUI a run-loop turn later, in a main-actor task,
-  /// and a nested run loop inside this test's own main-actor job does not run it. Awaiting
-  /// does (`pumpAwaiting(until:)`).
+  /// 7 reads the state the owner last sent SwiftUI (`reportedReaderState`) rather than hearing
+  /// it: the owner tells SwiftUI in a main-actor task, which a nested run loop inside this
+  /// test's own main-actor job does not run. Awaiting it would let other suites' main-actor
+  /// work run inside this test, and a keyboard another suite raised then failed the home
+  /// indicator test that runs next.
   @Test("the owner rests the conversation on the composer's top edge and holds a place")
-  func theOwnerRestsTheConversationOnTheComposersTopEdge() async {
+  func theOwnerRestsTheConversationOnTheComposersTopEdge() {
     for (size, device) in [(HostedProbe.phone, "phone"), (HostedProbe.pad, "pad")] {
       let theme = SpikeTheme(accent: handedAccent, foreground: .white)
       let readings = SwiftUIInsetReadings()
-      let reported = ReaderStates()
       let (measured, window) = measure(
         size: size,
         theme: theme,
@@ -723,8 +706,7 @@ struct ChatCollectionViewTests {
         bottomInset: composerHeight,
         // The production wrapper. The bare arrangement is a shape that does not ship.
         wrappingInAClearSlot: true,
-        readings: readings,
-        states: reported
+        readings: readings
       )
       guard let collection = ScrollViewProbe.first(in: window) as? UICollectionView else {
         Issue.record("No UICollectionView under the fixture on the \(device).")
@@ -1005,9 +987,7 @@ struct ChatCollectionViewTests {
       // MARK: - 7. A search result opens at its turn
 
       // A jump and a reveal in one update, as on iPad when a result's pane is switched to and
-      // its page already holds the turn. The reveal must win. The reader states are collected
-      // from here on, to see what SwiftUI is told.
-      reported.told.removeAll()
+      // its page already holds the turn. The reveal must win.
       let revealedTurn = "turn-0"
       coordinator.take(jumped: true, reveal: ChatReveal(serial: 901, place: .turn(revealedTurn)))
       settle(collection)
@@ -1016,8 +996,7 @@ struct ChatCollectionViewTests {
         revealedPath.flatMap { collection.layoutAttributesForItem(at: $0) }
           .map { $0.frame.minY - collection.contentOffset.y }
       }
-      await pumpAwaiting(until: { !reported.told.isEmpty })
-      let states = reported.told
+      let state = coordinator.reportedReaderState
       let topAfterReveal = revealedTop()
 
       let revealed = """
@@ -1036,15 +1015,14 @@ struct ChatCollectionViewTests {
 
       // What SwiftUI hears: the jump-to-latest control, since the end is far below. The reveal
       // lands near the front, but that is not the reader asking for older turns, so no rising
-      // `isNearStart` edge reaches the backfill. The first report after a reveal is sent, not
-      // swallowed as a baseline.
+      // `isNearStart` edge reaches the backfill.
       let told = """
-        On the \(device) after the reveal SwiftUI was told \(states). It must hear \
+        On the \(device) after the reveal SwiftUI was told \(String(describing: state)). It must hear \
         isNearStart false, or the backfill fetches a priced page the reader never asked for, and \
         on the phone, where the end is well below, showsJumpToLatest true.
         """
-      #expect(states.last?.isNearStart == false, "\(told)")
-      if device == "phone" { #expect(states.last?.showsJumpToLatest == true, "\(told)") }
+      #expect(state?.isNearStart == false, "\(told)")
+      if device == "phone" { #expect(state?.showsJumpToLatest == true, "\(told)") }
 
       // A turn arriving at the end does not move the revealed turn.
       coordinator.apply(
@@ -1072,17 +1050,16 @@ struct ChatCollectionViewTests {
       // whichever way the finger moved. Leaving the front and coming back is the request.
       coordinator.take(jumped: false, reveal: ChatReveal(serial: 902, place: .turn(revealedTurn)))
       settle(collection)
-      // Lets the reports already queued land first, so the list holds only the touch's.
-      for _ in 0..<5 { await Task.yield() }
-      reported.told.removeAll()
       collection.delegate?.scrollViewWillBeginDragging?(collection)
+      let onTouch = coordinator.reportedReaderState
       collection.delegate?.scrollViewDidScroll?(collection)
-      await pumpAwaiting(until: { !reported.told.isEmpty })
+      let onFirstScroll = coordinator.reportedReaderState
       #expect(
-        !reported.told.contains { $0.isNearStart },
+        onTouch?.isNearStart == false && onFirstScroll?.isNearStart == false,
         """
         On the \(device) the reader's first touch at the front after a reveal told SwiftUI \
-        \(reported.told), which fetches the page behind.
+        \(String(describing: onTouch)), then \(String(describing: onFirstScroll)), which \
+        fetches the page behind.
         """)
       // Only the phone: on the pad the whole page is within a screen of its front, so the
       // reader never leaves the zone, as on a normal open of a short page.
@@ -1096,12 +1073,12 @@ struct ChatCollectionViewTests {
         collection.delegate?.scrollViewDidScroll?(collection)
         collection.contentOffset.y = -collection.adjustedContentInset.top
         collection.delegate?.scrollViewDidScroll?(collection)
-        await pumpAwaiting(until: { reported.told.contains { $0.isNearStart } })
         #expect(
-          reported.told.last?.isNearStart == true,
+          coordinator.reportedReaderState?.isNearStart == true,
           """
           On the \(device) the reader left the front and came back after a reveal, and SwiftUI \
-          was told \(reported.told). Coming back is the request for older turns.
+          was told \(String(describing: coordinator.reportedReaderState)). Coming back is the \
+          request for older turns.
           """)
       }
 
