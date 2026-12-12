@@ -560,11 +560,7 @@ struct PaneChatView: View {
           // Published once the page holding the turn has landed. See `PaneTranscriptModel.reveal`.
           reveal: shown.revealRequest,
           onRevealApplied: { applied in
-            if case .turn(let id) = applied.place {
-              focusedTurnID = id
-              // Whole, so a match past the turn's line bound is on screen in bold.
-              shown.expanded.insert(id)
-            }
+            if case .turn(let id) = applied.place { focusedTurnID = id }
             shown.consumeReveal(applied.serial)
           },
           dismissesKeyboardImmediately: isComposerCollapsed,

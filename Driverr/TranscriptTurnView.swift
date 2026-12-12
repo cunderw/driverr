@@ -692,8 +692,11 @@ private struct MeasuredTurnBody: View {
 
   var body: some View {
     let counts = lineCounts
+    // A turn a search result opened at is drawn whole, so a match past the line bound is on
+    // screen in bold, with no Show all or Show less to explain.
+    let isCut = isBounded && emphasis == nil
     let allowances =
-      isBounded && !isExpanded
+      isCut && !isExpanded
       ? TranscriptMarkdown.allowances(forLineCounts: counts, budget: lineLimit) : nil
 
     VStack(alignment: .leading, spacing: 4) {
@@ -710,7 +713,7 @@ private struct MeasuredTurnBody: View {
         .textSelection(.enabled)
       // `isBounded` gates the button too. `isExpanded` survives a turn becoming the newest,
       // which would otherwise show `Show less` on a turn that is never cut.
-      if isBounded, isExpanded || (allowances.map { $0 != counts } ?? false) {
+      if isCut, isExpanded || (allowances.map { $0 != counts } ?? false) {
         Button(isExpanded ? TranscriptChatCopy.showLess : TranscriptChatCopy.showAll) {
           onToggleExpand()
         }
