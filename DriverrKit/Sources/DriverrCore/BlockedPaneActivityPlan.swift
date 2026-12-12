@@ -42,6 +42,12 @@ public struct HostActivityObservation: Equatable, Sendable {
   /// The permission prompt each blocked pane waits on, by pane id, for the panes whose read
   /// has landed and found one. The card copies the entry of the pane it names. See
   /// `BlockedPaneSummary.prompt`.
+  ///
+  /// `nil` when this pass read no prompts, which is different from `[:]`, read and found
+  /// none. A background watch reads only the tree. Its passes then keep the standing card's
+  /// prompt for the same pane on the same witness, or each would take the buttons off. A
+  /// wrong carry costs a refusal at send time, never a wrong answer, because the app checks
+  /// the prompt again before it sends.
   public let promptCards: [String: PermissionPromptCard]?
 
   /// A pane's workspace and tab labels, kept apart; see `NeedsYouSnapshot.BlockedPane`.
@@ -307,6 +313,17 @@ public enum BlockedPaneActivityPlan {
     let confirmedAt: Date?
   }
 
+  /// The standing card's prompt, for a pass that read none: only for the same host and pane,
+  /// and only while the pane has the witness the prompt was read on.
+  private static func carriedPrompt(
+    from standing: BlockedPaneActivityAttributes.BlockedPaneSummary?, hostID: UUID, pane: Pane
+  ) -> PermissionPromptCard? {
+    guard let standing, let prompt = standing.prompt, standing.hostID == hostID,
+      standing.paneID == pane.id, prompt.paneWitness == pane.sessionWitness
+    else { return nil }
+    return prompt
+  }
+
   private static func mergedHosts(
     eligible: [HostActivityObservation],
     scope: ObservationScope,
@@ -346,7 +363,8 @@ public enum BlockedPaneActivityPlan {
         candidates[seen.hostID] = BlockedPaneActivityAttributes.BlockedPaneSummary(
           hostID: seen.hostID, hostName: seen.hostName, paneID: first.id,
           paneTitle: first.title, agentName: first.agent?.name,
-          prompt: seen.promptCards?[first.id])
+          prompt: seen.promptCards.map { $0[first.id] }
+            ?? carriedPrompt(from: card?.blocked, hostID: seen.hostID, pane: first))
       } else {
         candidates[seen.hostID] = nil
       }
