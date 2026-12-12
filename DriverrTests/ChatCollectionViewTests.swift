@@ -1067,8 +1067,9 @@ struct ChatCollectionViewTests {
         !coordinator.place.isPositionedByReader,
         "On the \(device) a reveal already applied was applied again: \(coordinator.place)")
 
-      // A drag after the reveal is the reader's own, so near the front it asks for older turns
-      // again.
+      // The reader's first touch near the front is not a request for older turns: the backfill
+      // fires on a rising `isNearStart` edge, so unmasking on the touch would fetch a page
+      // whichever way the finger moved. Leaving the front and coming back is the request.
       coordinator.take(jumped: false, reveal: ChatReveal(serial: 902, place: .turn(revealedTurn)))
       settle(collection)
       reported.told.removeAll()
@@ -1076,8 +1077,27 @@ struct ChatCollectionViewTests {
       collection.delegate?.scrollViewDidScroll?(collection)
       await pumpAwaiting(until: { !reported.told.isEmpty })
       #expect(
+        !reported.told.contains { $0.isNearStart },
+        """
+        On the \(device) the reader's first touch at the front after a reveal told SwiftUI \
+        \(reported.told), which fetches the page behind.
+        """)
+      let awayFromTheFront = collection.bounds.height + 40
+      #expect(
+        collection.contentSize.height - collection.bounds.height
+          + collection.adjustedContentInset.bottom > awayFromTheFront,
+        "On the \(device) the fixture is too short to leave the near-start zone")
+      collection.contentOffset.y = awayFromTheFront
+      collection.delegate?.scrollViewDidScroll?(collection)
+      collection.contentOffset.y = -collection.adjustedContentInset.top
+      collection.delegate?.scrollViewDidScroll?(collection)
+      await pumpAwaiting(until: { reported.told.contains { $0.isNearStart } })
+      #expect(
         reported.told.last?.isNearStart == true,
-        "On the \(device) a drag at the front after a reveal told SwiftUI \(reported.told).")
+        """
+        On the \(device) the reader left the front and came back after a reveal, and SwiftUI \
+        was told \(reported.told). Coming back is the request for older turns.
+        """)
 
       // A turn within a screen of the end cannot rest at the top: the offset is clamped to the
       // end. It is in view. The place is not asserted: resting at the end is following it.
