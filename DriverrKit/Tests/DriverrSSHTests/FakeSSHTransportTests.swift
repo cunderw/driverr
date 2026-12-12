@@ -295,4 +295,31 @@ struct FakeSSHTransportTests {
       try await stream.send(Data("late\n".utf8))
     }
   }
+
+  /// `SSHTransport.authenticationBanners` finishes when the connection is torn down. A drop
+  /// between `connect` and `authenticate` ends the connection with no authentication to
+  /// settle, and `ConnectionCoordinator` waits on this stream (#213). The bound is wide
+  /// because it ends a wait that would otherwise last as long as the handshake deadline.
+  @Test("a drop before authentication finishes the banner stream")
+  func dropBeforeAuthenticationFinishesTheBannerStream() async throws {
+    let transport = FakeSSHTransport(authenticationBanner: "banner\n")
+    try await transport.connect(to: testHost, hostKeyValidator: AlwaysTrust())
+    let banners = await transport.authenticationBanners
+    await transport.drop()
+
+    let finished = await withTaskGroup(of: Bool.self) { group in
+      group.addTask {
+        for await _ in banners {}
+        return true
+      }
+      group.addTask {
+        try? await Task.sleep(for: .seconds(5))
+        return false
+      }
+      let first = await group.next() ?? false
+      group.cancelAll()
+      return first
+    }
+    #expect(finished, "the banner stream stayed open after the connection dropped")
+  }
 }

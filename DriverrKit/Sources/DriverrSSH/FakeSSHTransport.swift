@@ -180,15 +180,16 @@ public actor FakeSSHTransport: SSHTransport {
   }
 
   public func authenticate(_ method: SSHAuthMethod) async throws {
-    guard case .connected = state else {
-      throw AppError.channelFailed(reason: "Not connected.")
-    }
-    authenticationAttempts.append(method)
-    // Settled on every path, as `NIOSSHTransport` finishes its stream when auth settles.
+    // Above the guard, so the stream finishes on every path, as `NIOSSHTransport` finishes
+    // its stream when authentication settles.
     defer {
       bannerSignal?.finish()
       bannerSignal = nil
     }
+    guard case .connected = state else {
+      throw AppError.channelFailed(reason: "Not connected.")
+    }
+    authenticationAttempts.append(method)
     if let authenticationBanner { bannerSignal?.yield(authenticationBanner) }
     if let authenticationHold { try await Task.sleep(for: authenticationHold) }
     let refused = !acceptsCredentials || (isPrivateKey(method) && !acceptsPrivateKeys)
@@ -504,6 +505,10 @@ public actor FakeSSHTransport: SSHTransport {
   public func tearDownEveryChannel() async {
     await tearDownChannels()
     state = .disconnected
+    // The connection is over, so no authentication will settle. See
+    // `SSHTransport.authenticationBanners`.
+    bannerSignal?.finish()
+    bannerSignal = nil
   }
 
   private func armClosureSignal() {

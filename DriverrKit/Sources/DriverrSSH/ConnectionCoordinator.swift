@@ -86,7 +86,10 @@ public actor ConnectionCoordinator {
   ///   server sends an auth banner that holds a sign-in URL. Tailscale SSH's check mode
   ///   then holds the request until the user signs in on the web. From that banner on, the
   ///   handshake deadline does not count the wait. Every call has returned by the time
-  ///   `connect` returns or throws.
+  ///   `connect` returns or throws. A banner already in the transport's stream when
+  ///   authentication settles still reaches `onSignIn`, even when authentication settles at
+  ///   once. A fast success can call `onSignIn` and then clear the sign-in URL, and the
+  ///   handshake clock starts and stops again.
   public func connect(
     to host: DriverrCore.Host,
     validator: any HostKeyValidator,
@@ -193,8 +196,11 @@ public actor ConnectionCoordinator {
 
   /// The sign-in URL this attempt's server sent, once it has sent one.
   private var signInURL: URL?
-  /// Set when this attempt's `authenticate` returns or throws. A banner the watcher reads
-  /// after that is too late to show, and must not start the clock again.
+  /// Set when this attempt's `authenticate` has returned or thrown and the watcher has read
+  /// every banner the transport sent. The transport finishes the banner stream when
+  /// authentication settles, so the watcher has ended by then. The guard in `received` then
+  /// matters only when a new `connect` on the same coordinator overlaps this attempt: a
+  /// banner read after this point must not start the clock again.
   private var isAuthenticationSettled = false
 
   /// Offers the credential, and watches the auth banners while the server holds it.
@@ -231,13 +237,20 @@ public actor ConnectionCoordinator {
     await onSignIn(url)
   }
 
-  /// Stops the sign-in clock and waits for the watcher, so no `onSignIn` call outlives
-  /// `connect`.
+  /// Waits for the watcher to read every banner, then stops the sign-in clock. No `onSignIn`
+  /// call outlives `connect`.
+  ///
+  /// The watcher is not cancelled. A banner can already be in the stream when `authenticate`
+  /// returns or throws, and a cancelled watcher can drop it before it reads it (#213). The
+  /// wait ends because the transport finishes `authenticationBanners` when authentication
+  /// settles or the connection ends. `SSHTransport.authenticationBanners` states that
+  /// contract. `NIOSSHTransport` finishes the stream in `settleAuthentication(with:)` and
+  /// `cancelPendingWork()`. `FakeSSHTransport.authenticate` finishes it on every path. A
+  /// transport with nothing connected returns an already finished stream.
   private func settleAuthentication(_ watcher: Task<Void, Never>) async {
+    await watcher.value
     isAuthenticationSettled = true
     if signInURL != nil { stoppedAsking() }
-    watcher.cancel()
-    await watcher.value
   }
 
   /// Runs the handshake with a budget, and adds back any time a person spent deciding.

@@ -92,19 +92,45 @@ struct TailscaleSSHTests {
   /// prompt does), and the connect must finish once the server accepts. A stalled server
   /// that sent no banner must still fail on the deadline
   /// (`ConnectionCoordinatorTests.handshakeDeadlineEndsAStalledConnect`).
-  @Test("a check-mode hold that outlasts the handshake deadline still connects")
+  @Test(
+    "a check-mode hold that outlasts the handshake deadline still connects",
+    .timeLimit(.minutes(1)))
   func checkModeHoldOutlastsTheDeadline() async throws {
-    try await withServer(.check(banner: Self.checkBanner, hold: .milliseconds(1500))) {
-      server, host in
+    // The hold ends on a signal, so the server's timing does not matter. The deadline still
+    // starts at connect, so a runner that stalls for longer than it during TCP connect and
+    // key exchange fails the test before any banner (#213). It is wide for that reason: the
+    // hosted failure took 1.2 s against 500 ms. The sleep below is bounded below only.
+    let deadline = Duration.seconds(3)
+    try await withServer(.checkUntilEnded(banner: Self.checkBanner)) { server, host in
       let coordinator = ConnectionCoordinator(
         transport: NIOSSHTransport(),
-        handshakeDeadline: .milliseconds(500)
+        handshakeDeadline: deadline
       )
-      try? await coordinator.connect(
-        to: host,
-        validator: TrustingValidator(),
-        credential: .password("ignored-by-tailscale")
-      )
+      let (signIns, signedIn) = AsyncStream.makeStream(of: URL.self)
+      // The connect's own start, read inside the task, so a task the scheduler delays cannot
+      // make the sleep below end before the deadline does.
+      let (starts, started) = AsyncStream.makeStream(of: ContinuousClock.Instant.self)
+      let attempt = Task {
+        // Finished on every path, so a connect that fails before the banner ends the wait.
+        defer { signedIn.finish() }
+        started.yield(ContinuousClock.now)
+        try await coordinator.connect(
+          to: host,
+          validator: TrustingValidator(),
+          credential: .password("ignored-by-tailscale"),
+          onSignIn: { url in signedIn.yield(url) }
+        )
+      }
+      var received = signIns.makeAsyncIterator()
+      #expect(await received.next() != nil, "the connect ended before the sign-in banner")
+      var startReceived = starts.makeAsyncIterator()
+      let start = try #require(await startReceived.next())
+      // Until half a second past the deadline's end, counted from the moment the connect began,
+      // so the deadline has passed by then. A slow machine only sleeps longer, and the
+      // deadline is not counted from the banner, so a late banner adds no wait.
+      try await Task.sleep(until: start + deadline + .milliseconds(500), clock: .continuous)
+      await server.endCheck(accepting: true)
+      _ = await attempt.result
       let phase = await coordinator.phase
       await coordinator.disconnect()
       #expect(
@@ -119,13 +145,17 @@ extension TailscaleSSHTests {
   /// The guard on the fix above. Ordinary sshd hosts send pre-auth banners too (an /etc/issue
   /// notice), so a banner alone must not stop the deadline; only a sign-in URL may. Passes
   /// today and must still pass after #171.
-  @Test("a held request after a banner with no URL still fails on the deadline")
+  @Test(
+    "a held request after a banner with no URL still fails on the deadline",
+    .timeLimit(.minutes(1)))
   func bannerWithoutURLKeepsTheDeadline() async throws {
     let notice = "Authorized use only. Activity is logged.\n"
-    try await withServer(.check(banner: notice, hold: .milliseconds(1500))) { _, host in
+    // The same deadline as `checkModeHoldOutlastsTheDeadline`. The server holds until
+    // `stop()`, so the deadline is the only thing that ends the connect.
+    try await withServer(.checkUntilEnded(banner: notice)) { server, host in
       let coordinator = ConnectionCoordinator(
         transport: NIOSSHTransport(),
-        handshakeDeadline: .milliseconds(500)
+        handshakeDeadline: .seconds(3)
       )
       try? await coordinator.connect(
         to: host,
@@ -134,6 +164,9 @@ extension TailscaleSSHTests {
       )
       let phase = await coordinator.phase
       await coordinator.disconnect()
+      // The request reached the server, which sends its banner next. A failure before that
+      // would not test the banner at all.
+      #expect(server.offers.seen == ["password"])
       guard case .failed(.connectionFailed) = phase else {
         Issue.record("a banner with no URL stopped the handshake deadline: \(phase)")
         return
@@ -458,5 +491,32 @@ private enum RawNoneClient {
       settled = true
       done.completeWith(result)
     }
+  }
+}
+
+extension TailscaleSSHTests {
+  /// #213, the line-257 flake. The server sends the sign-in banner and ends authentication
+  /// at once. The banner is in the transport's stream before `authenticate` throws, but the
+  /// watcher can read it after `settleAuthentication` has cancelled it, which drops it. Run
+  /// 500 times at once so the race shows: 496 of 500 failed with the old
+  /// `settleAuthentication`, and the real server (`.deny` with the check banner) dropped it 3
+  /// times in 400.
+  @Test("a sign-in banner sent before authentication ends still reaches onSignIn", arguments: 0..<500)
+  func signInBannerBeforeAnImmediateCloseReachesOnSignIn(run: Int) async throws {
+    let transport = FakeSSHTransport(
+      acceptsCredentials: false,
+      authenticationBanner: Self.checkBanner,
+      refusalClosesTheConnection: true
+    )
+    let coordinator = ConnectionCoordinator(transport: transport)
+    let log = EventLog()
+    try? await coordinator.connect(
+      to: DriverrCore.Host(name: "t", hostname: "127.0.0.1", port: 22, username: "carson"),
+      validator: TrustingValidator(),
+      credential: .none,
+      onSignIn: { url in log.record("signIn: \(url.absoluteString)") }
+    )
+    await coordinator.disconnect()
+    #expect(log.events == ["signIn: https://login.tailscale.com/a/1a2b3c4d5e6f"])
   }
 }
