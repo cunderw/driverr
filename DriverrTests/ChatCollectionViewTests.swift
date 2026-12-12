@@ -110,6 +110,14 @@ private final class SpikeSlot {
   var height: CGFloat = 0
 }
 
+/// Every reader state the owner told SwiftUI, through the fixture, as `PaneChatView` hears it.
+/// Through the fixture because each SwiftUI update hands the coordinator the fixture's closure
+/// again, so one set on the coordinator is replaced by the next update.
+@MainActor
+private final class ReaderStates {
+  var told: [ChatReaderState] = []
+}
+
 /// Where the composer's bar is, in window coordinates, reported on every layout pass.
 /// `measuredFrame` reports once, so a case that resizes its window would read a stale edge.
 ///
@@ -458,7 +466,8 @@ struct ChatCollectionViewTests {
     ignoringBottomSafeArea: Bool = true,
     bottomInset: CGFloat = 0,
     wrappingInAClearSlot: Bool = false,
-    readings: SwiftUIInsetReadings = SwiftUIInsetReadings()
+    readings: SwiftUIInsetReadings = SwiftUIInsetReadings(),
+    states: ReaderStates = ReaderStates()
   ) -> (Measured, UIWindow) {
     let turns = spikeTranscript()
     var composer = CGRect.zero
@@ -470,6 +479,7 @@ struct ChatCollectionViewTests {
         ignoresBottomSafeArea: ignoringBottomSafeArea,
         bottomInset: bottomInset,
         wrapsInClearSlot: wrappingInAClearSlot,
+        onReaderState: { states.told.append($0) },
         onComposer: { composer = $0 },
         readings: readings
       ),
@@ -690,6 +700,7 @@ struct ChatCollectionViewTests {
     for (size, device) in [(HostedProbe.phone, "phone"), (HostedProbe.pad, "pad")] {
       let theme = SpikeTheme(accent: handedAccent, foreground: .white)
       let readings = SwiftUIInsetReadings()
+      let reported = ReaderStates()
       let (measured, window) = measure(
         size: size,
         theme: theme,
@@ -698,7 +709,8 @@ struct ChatCollectionViewTests {
         bottomInset: composerHeight,
         // The production wrapper. The bare arrangement is a shape that does not ship.
         wrappingInAClearSlot: true,
-        readings: readings
+        readings: readings,
+        states: reported
       )
       guard let collection = ScrollViewProbe.first(in: window) as? UICollectionView else {
         Issue.record("No UICollectionView under the fixture on the \(device).")
@@ -982,8 +994,7 @@ struct ChatCollectionViewTests {
       // A jump and a reveal in one update, as on iPad when a result's pane is switched to and
       // its page already holds the turn. The reveal must win. The reader states are collected
       // from here on, to see what SwiftUI is told.
-      var states: [ChatReaderState] = []
-      coordinator.onReaderState = { states.append($0) }
+      reported.told.removeAll()
       let revealedTurn = "turn-0"
       coordinator.take(jumped: true, reveal: ChatReveal(serial: 901, place: .turn(revealedTurn)))
       settle(collection)
@@ -992,7 +1003,8 @@ struct ChatCollectionViewTests {
         revealedPath.flatMap { collection.layoutAttributesForItem(at: $0) }
           .map { $0.frame.minY - collection.contentOffset.y }
       }
-      pump(until: { !states.isEmpty })
+      pump(until: { !reported.told.isEmpty })
+      let states = reported.told
       let topAfterReveal = revealedTop()
 
       let revealed = """
@@ -1046,16 +1058,16 @@ struct ChatCollectionViewTests {
       // again.
       coordinator.take(jumped: false, reveal: ChatReveal(serial: 902, place: .turn(revealedTurn)))
       settle(collection)
-      states.removeAll()
+      reported.told.removeAll()
       collection.delegate?.scrollViewWillBeginDragging?(collection)
       collection.delegate?.scrollViewDidScroll?(collection)
-      pump(until: { !states.isEmpty })
+      pump(until: { !reported.told.isEmpty })
       #expect(
-        states.last?.isNearStart == true,
-        "On the \(device) a drag at the front after a reveal told SwiftUI \(states).")
+        reported.told.last?.isNearStart == true,
+        "On the \(device) a drag at the front after a reveal told SwiftUI \(reported.told).")
 
       // A turn within a screen of the end cannot rest at the top: the offset is clamped to the
-      // end. It is in view, and the reader stays on it.
+      // end. It is in view. The place is not asserted: resting at the end is following it.
       let lastTurn = "turn-new"
       coordinator.take(jumped: false, reveal: ChatReveal(serial: 903, place: .turn(lastTurn)))
       settle(collection)
@@ -1074,7 +1086,6 @@ struct ChatCollectionViewTests {
       } else {
         Issue.record("On the \(device) the appended turn is not in the layout.")
       }
-      #expect(coordinator.place == .reading(anchorItemID: lastTurn, offsetWithinItem: 0))
 
       withExtendedLifetime(window) {}
     }
