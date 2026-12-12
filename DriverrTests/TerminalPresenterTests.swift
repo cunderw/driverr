@@ -1,6 +1,7 @@
 import DriverrCore
 import DriverrHerdr
 import DriverrSSH
+import DriverrTranscript
 import Foundation
 import Testing
 
@@ -775,6 +776,220 @@ struct TerminalPresenterTests {
     _ = await (first, second)
 
     #expect(await control.sent == [.submit(paneID: "w1:p1", text: "continue")])
+  }
+
+  // MARK: - A permission prompt answered from its notification
+
+  /// A transcript the test can swap, so the cached page and the file can disagree.
+  private actor Conversation {
+    var host: FakeTranscriptHost
+    init(_ host: FakeTranscriptHost) { self.host = host }
+    func set(_ host: FakeTranscriptHost) { self.host = host }
+    func run(_ command: String) async throws -> CommandResult { try await host.run(command) }
+  }
+
+  /// `w1:p2`'s conversation, ending on a `Bash` call with no result. `w1:p2` is blocked in
+  /// `FakeControl.seededTree`, so the chat offers Approve and Deny under it.
+  private static func waiting(on target: String, after turns: Int = 1) -> FakeTranscriptHost {
+    let lead = (0..<turns).map { index in
+      FakeTranscriptHost.Turn(speaker: .human, text: "step \(index)", secondsAgo: 120)
+    }
+    return FakeTranscriptHost(
+      sessionID: "3f8c1d20-0000-4000-8000-000000000002",
+      turns: lead + [
+        .init(
+          speaker: .tools([ToolCall(name: "Bash", target: target, outcome: .pending)]),
+          secondsAgo: 10)
+      ])
+  }
+
+  /// A presenter on a registry the test holds, so it can reach the presenter's connection.
+  private func answering(
+    _ conversation: Conversation, control: FakeControl, knowingThePassword: Bool = true
+  ) -> (TerminalPresenter, ConnectionRegistry, AppEnvironment) {
+    var environment = environment(knowingThePassword: knowingThePassword, control: control)
+    environment.makeTranscriptReader = { _ in
+      TranscriptReader(run: { try await conversation.run($0) })
+    }
+    let registry = ConnectionRegistry(notifications: NotificationCenter())
+    let presenter = TerminalPresenter()
+    presenter.configure(
+      hostStore: environment.hostStore, connections: registry, environment: environment,
+      select: { _ in })
+    return (presenter, registry, environment)
+  }
+
+  /// The card the notification was posted with, read the way the notifier reads it: through a
+  /// connection of its own, from the pane the tree reports.
+  private func postedCard(_ environment: AppEnvironment) async throws -> PermissionPromptCard {
+    let probe = ConnectionModel(host: host, environment: environment)
+    await probe.connect(password: "hunter2", persistence: .remember)
+    await probe.session?.refresh()
+    let pane = try #require(probe.session?.reportedTree.pane(id: "w1:p2"))
+    let card = try #require(await probe.permissionPromptCard(for: pane))
+    await probe.disconnect()
+    return card
+  }
+
+  @Test("an answer opens the pane and sends the chat chip's key once",
+    arguments: PermissionAnswer.allCases)
+  func anAnswerSendsItsKey(_ answer: PermissionAnswer) async throws {
+    let control = FakeControl()
+    let (presenter, _, environment) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let card = try await postedCard(environment)
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: answer))
+
+    let request = try #require(presenter.request)
+    #expect(request.scene.current == .pane(id: "w1:p2"))
+    #expect(await control.sent == [.keys(paneID: "w1:p2", keys: [answer.key])])
+    let composer = request.scene.model.composers?.existingModel(for: "w1:p2")
+    #expect(composer?.failure == nil)
+  }
+
+  /// The verdict, sent or refused, draws in the composer, and only the chat has one.
+  @Test("an answer opens the pane on its chat whatever the first surface says, with no keyboard")
+  func anAnswerOpensOnChat() async throws {
+    let control = FakeControl()
+    let (presenter, _, environment) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    presenter.firstSurface = { .terminal }
+    let card = try await postedCard(environment)
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .deny))
+
+    let scene = try #require(presenter.request).scene
+    #expect(scene.surface == .chat)
+    #expect(!scene.takeComposerFocusRequest())
+  }
+
+  /// Approved at the desk: the command is running, and the file still ends on the same call
+  /// with the same id. Only herdr's status says the pane no longer waits, so the tree must be
+  /// read again, not taken from the connection.
+  @Test("a card for a pane that has stopped waiting, on the same call, sends nothing")
+  func aPaneThatStoppedWaitingIsRefused() async throws {
+    // Blocked for the connection's first read, working from the next one on.
+    let control = FakeControl(script: [FakeControl.seededTree, FakeControl.treeWithAWorkingAsker])
+    let (presenter, registry, environment) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let model = registry.model(for: host, environment: environment)
+    await model.connect(password: "hunter2", persistence: .remember)
+    await model.session?.refresh()
+    let pane = try #require(model.session?.reportedTree.pane(id: "w1:p2"))
+    #expect(pane.agent?.status == .blocked)
+    let card = try #require(await model.permissionPromptCard(for: pane))
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .approve))
+
+    #expect(await control.sent.isEmpty)
+    #expect(
+      model.composers?.existingModel(for: "w1:p2")?.failure == .promptNoLongerWaiting)
+  }
+
+  /// The pane went blocked, working and blocked again between the card and the tap. The
+  /// connection still holds the first prompt's page, so a cached read would pass the check.
+  @Test("a card for a prompt that has since changed sends nothing and says so in the composer")
+  func aStaleCardIsRefused() async throws {
+    let control = FakeControl()
+    let conversation = Conversation(Self.waiting(on: "cargo test"))
+    let (presenter, registry, environment) = answering(conversation, control: control)
+    let card = try await postedCard(environment)
+    // The presenter's own connection reads the first prompt and keeps it.
+    let model = registry.model(for: host, environment: environment)
+    await model.connect(password: "hunter2", persistence: .promptEveryTime)
+    await model.session?.refresh()
+    let pane = try #require(model.session?.reportedTree.pane(id: "w1:p2"))
+    let chat = try #require(model.transcripts?.model(for: pane))
+    chat.loadIfNeeded()
+    await chat.currentLoad?.value
+    #expect(chat.transcript?.pendingToolCall?.promptWitness == card.promptWitness)
+    // A different call, at another place in the file, so it has another id.
+    await conversation.set(Self.waiting(on: "rm -rf build", after: 2))
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .approve))
+
+    #expect(presenter.request?.scene.current == .pane(id: "w1:p2"))
+    #expect(await control.sent.isEmpty)
+    let composer = model.composers?.existingModel(for: "w1:p2")
+    #expect(composer?.failure == .promptNoLongerWaiting)
+  }
+
+  /// The scene is built before the view starts it, and its first `select` clears the
+  /// target's notice. Opening a pane missing from the tree writes none of its own, so the
+  /// refusal must outlive both.
+  @Test("a card for a pane that has gone opens it as a plain tap does, with the refusal on its banner")
+  func anAnswerToAGonePaneSaysSoOnTheScene() async throws {
+    let control = FakeControl()
+    let (presenter, _, _) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let card = PermissionPromptCard(paneWitness: "term_w9p9", promptWitness: "toolu_1_0")
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w9:p9", card: card, answer: .approve))
+
+    let scene = try #require(presenter.request).scene
+    #expect(scene.current == .pane(id: "w9:p9"))
+    // What the view does on appearance, then everything the open queued.
+    scene.start()
+    await scene.settle()
+    #expect(scene.notice == .failed(.promptNoLongerWaiting))
+    #expect(await control.sent.isEmpty)
+  }
+
+  /// A scene already up on the host switches to the gone pane in `present`, synchronously.
+  @Test("a card for a pane that has gone, over a scene already up, says so on that scene")
+  func anAnswerToAGonePaneOverAStandingScene() async throws {
+    let control = FakeControl()
+    let (presenter, _, _) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let card = PermissionPromptCard(paneWitness: "term_w9p9", promptWitness: "toolu_1_0")
+    await presenter.open(hostID: host.id, paneID: "w1:p1")
+    let scene = try #require(presenter.request).scene
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w9:p9", card: card, answer: .approve))
+
+    #expect(presenter.request?.scene === scene)
+    #expect(scene.current == .pane(id: "w9:p9"))
+    await scene.settle()
+    #expect(scene.notice == .failed(.promptNoLongerWaiting))
+    #expect(await control.sent.isEmpty)
+  }
+
+  @Test("an answer on a host that would have to ask sends nothing")
+  func anAnswerOnAPasswordHostSendsNothing() async throws {
+    let control = FakeControl()
+    let (presenter, _, _) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control, knowingThePassword: false)
+    let card = PermissionPromptCard(paneWitness: "term_w1p2", promptWitness: "toolu_1_0")
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .approve))
+
+    #expect(presenter.request == nil)
+    #expect(await control.sent.isEmpty)
+  }
+
+  /// `ContentView` drains from its launch `.task` and from an `onChange`, as for Continue.
+  @Test("an answer drained twice at once sends once")
+  func anAnswerDrainedTwiceSendsOnce() async throws {
+    let control = FakeControl()
+    let (presenter, _, environment) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let card = try await postedCard(environment)
+    presenter.requestOpen(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .approve))
+
+    async let first: Void = presenter.drainPendingOpen()
+    async let second: Void = presenter.drainPendingOpen()
+    _ = await (first, second)
+
+    #expect(await control.sent == [.keys(paneID: "w1:p2", keys: [.yes])])
   }
 
   /// Presenting a pane is what writes the record, through the one funnel every open in the

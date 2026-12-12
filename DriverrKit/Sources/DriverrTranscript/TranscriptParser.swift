@@ -271,7 +271,8 @@ enum TranscriptParser {
                 task: block.input?.runsInBackground == true
                   ? backgroundProgress(of: block.id, at: at, answers: answers, ends: ends) : nil,
                 edit: fileEdit(of: block),
-                filePath: filePath(of: block)
+                filePath: filePath(of: block),
+                callID: block.id.flatMap { $0.isEmpty ? nil : $0 }
               )
             )
             run?.lastCallHasIdentifier = block.id?.isEmpty == false
@@ -1366,9 +1367,7 @@ enum TranscriptParser {
       if atEndOfPage, outcomes.scanned, lastCallEligibleForPending,
         let last = run.last, last.outcome == .unknown
       {
-        run[run.count - 1] = ToolCall(
-          name: last.name, target: last.target, outcome: .pending, questions: last.questions
-        )
+        run[run.count - 1] = last.with(outcome: .pending)
       }
       page.turns.append(
         TranscriptTurn(id: runID ?? "codex-run-\(page.turns.count)", speech: .tools(ToolRun(calls: run)), at: runAt)
@@ -1430,7 +1429,8 @@ enum TranscriptParser {
           let outcome = codexOutcome(for: execCommands, outcomes: &outcomes)
           run.append(
             ToolCall(
-              name: name, target: codexTarget(ofExecInput: payload.input), outcome: outcome
+              name: name, target: codexTarget(ofExecInput: payload.input), outcome: outcome,
+              callID: payload.callID.flatMap { $0.isEmpty ? nil : $0 }
             )
           )
           lastCallEligibleForPending = !execCommands.isEmpty && outcome == .unknown
@@ -1441,7 +1441,9 @@ enum TranscriptParser {
             runAt = at
           }
           run.append(
-            ToolCall(name: name, target: codexTarget(ofArguments: payload.arguments))
+            ToolCall(
+              name: name, target: codexTarget(ofArguments: payload.arguments),
+              callID: payload.callID.flatMap { $0.isEmpty ? nil : $0 })
           )
           lastCallEligibleForPending = false
         default:

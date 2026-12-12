@@ -566,7 +566,30 @@ final class TerminalSceneModel {
     model.onLoss = { [weak self] in self?.connectionLost() }
     guard warm.current == nil else { return }
     select(initialTarget)
+    // After the select, which clears the target's notice.
+    if let held = failureAtStart {
+      failureAtStart = nil
+      notices[held.target] = .failed(held.error)
+    }
   }
+
+  /// Says on `target`'s banner why something asked for there did not happen. A
+  /// notification's Approve or Deny for a pane that has gone, or a link that is not up,
+  /// ends here, because the pane scene is what the reader sees after the tap.
+  ///
+  /// Held until `start()` for a scene not yet on screen, because the first `select` clears
+  /// the target's notice. Nothing an open of a pane missing from the tree does writes a
+  /// notice: `openController` and `makeObserver` both stop at the missing pane.
+  func showFailure(_ error: AppError, on target: TerminalTarget) {
+    guard warm.current != nil else {
+      failureAtStart = (target, error)
+      return
+    }
+    notices[target] = .failed(error)
+  }
+
+  /// A failure asked for before `start()`. See `showFailure(_:on:)`.
+  private var failureAtStart: (target: TerminalTarget, error: AppError)?
 
   /// Makes `target` the one being looked at.
   ///
@@ -653,11 +676,20 @@ final class TerminalSceneModel {
   /// `show(_:)` does nothing for a surface memory already holds, and a held controller would
   /// stay up behind the chat.
   func focusComposer() {
-    if case .pane(let id) = current, hasChatSurface(for: current) {
-      show(.chat)
-      model.surfaces.remember(.chat, for: id)
-    }
+    showChat()
     wantsComposerFocus = true
+  }
+
+  /// Puts the pane on its chat side, under either Settings choice, and remembers chat for it.
+  /// The composer is only there, so a notification's answer shows its `Approved`, `Denied`
+  /// or refusal there. Reply does the same and also asks for the keyboard.
+  ///
+  /// Remembered after `show(_:)`, because `show(_:)` does nothing for a surface memory
+  /// already holds, and a held controller would stay up behind the chat.
+  func showChat() {
+    guard case .pane(let id) = current, hasChatSurface(for: current) else { return }
+    show(.chat)
+    model.surfaces.remember(.chat, for: id)
   }
 
   /// Answers once, and then stops answering.

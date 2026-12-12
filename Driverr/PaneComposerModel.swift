@@ -199,6 +199,15 @@ final class PaneComposerModel: Identifiable {
     if let failure = state.failure { state.refused(failure) }
   }
 
+  /// Shows `error` with nothing sent and no Retry, for an answer refused before it reached
+  /// the wire: a notification's Approve or Deny whose prompt could not be confirmed. See
+  /// `ConnectionModel.answerPrompt(_:card:on:)`.
+  func refuse(_ error: AppError) {
+    sentNotice?.cancel()
+    sentNotice = nil
+    state.refused(error)
+  }
+
   /// Sends the failed attempt again, unchanged, rather than rebuilding it from the field.
   func retry() async {
     await perform { $0.beginRetry() }

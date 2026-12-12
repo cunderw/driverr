@@ -25,12 +25,15 @@ struct LiveNotificationCenter: NotificationScheduling {
     (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
   }
 
-  func post(id: String, title: String, body: String, userInfo: [String: String]) async {
+  func post(
+    id: String, title: String, body: String, userInfo: [String: String], categoryID: String?
+  ) async {
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
     content.sound = .default
     content.userInfo = userInfo
+    content.categoryIdentifier = categoryID ?? ""
     // `trigger: nil` posts at once. The poll has already seen the transition.
     let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
     try? await center.add(request)
@@ -61,17 +64,36 @@ struct LiveNotificationCenter: NotificationScheduling {
 
   /// The categories whose actions a card can offer. Set once at launch, before any card that
   /// names one can be delivered.
+  ///
+  /// **One call for every category.** `setNotificationCategories` replaces the whole set, so
+  /// a second call for one category would take the other's actions away.
   static func registerCategories() {
+    UNUserNotificationCenter.current().setNotificationCategories(categories)
+  }
+
+  /// Every category Driverr registers. A value, so `DriverrTests` can read the actions back.
+  ///
+  /// Every action is `.foreground`: it opens the app, which connects and then sends. Nothing
+  /// is sent from the background. A foreground action also asks for the phone to be unlocked.
+  static var categories: Set<UNNotificationCategory> {
     let proceed = UNNotificationAction(
       identifier: LimitResetReminder.continueActionID,
       title: LimitResetReminder.continueActionTitle,
-      // `.foreground`: the action opens the app, which connects and then sends. Nothing is
-      // sent from the background.
       options: [.foreground])
-    let category = UNNotificationCategory(
+    let resume = UNNotificationCategory(
       identifier: LimitResetReminder.continueCategoryID, actions: [proceed],
       intentIdentifiers: [])
-    UNUserNotificationCenter.current().setNotificationCategories([category])
+    // Approve and Deny, the chat chips' own words. The re-check at send time decides whether
+    // either goes; see `PermissionPromptCard.verdict(for:pane:transcript:screen:)`.
+    let answers = PermissionAnswer.allCases.map { answer in
+      UNNotificationAction(
+        identifier: answer.actionID,
+        title: answer.title,
+        options: answer == .deny ? [.foreground, .destructive] : [.foreground])
+    }
+    let permission = UNNotificationCategory(
+      identifier: PermissionPromptCard.categoryID, actions: answers, intentIdentifiers: [])
+    return [resume, permission]
   }
 
   func withdraw(ids: [String]) async {
@@ -94,7 +116,9 @@ struct SilentNotificationCenter: NotificationScheduling {
   var status: NotificationAuthorization = .denied
   func authorizationStatus() async -> NotificationAuthorization { status }
   @discardableResult func requestAuthorization() async -> Bool { false }
-  func post(id: String, title: String, body: String, userInfo: [String: String]) async {}
+  func post(
+    id: String, title: String, body: String, userInfo: [String: String], categoryID: String?
+  ) async {}
   func schedule(_ notification: TimedNotification) async {}
   func pendingNotification(id: String) async -> PendingNotification? { nil }
   func withdraw(ids: [String]) async {}

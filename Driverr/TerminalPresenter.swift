@@ -117,7 +117,8 @@ final class TerminalPresenter {
       await resumeRememberedPane(
         host: host, connections: connections, environment: environment)
       return
-    case .pane(let paneID), .paneSending(let paneID, _, _): target = .pane(id: paneID)
+    case .pane(let paneID), .paneSending(let paneID, _, _), .paneAnswering(let paneID, _, _):
+      target = .pane(id: paneID)
     case .shell: target = .shell
     }
 
@@ -132,6 +133,23 @@ final class TerminalPresenter {
     // is `false`. Without the wait, the pane the tap named would be dropped silently.
     await model.settledPhase()
     guard model.phase == .connected else { return }
+
+    // An answer reads the tree first. A pane that has gone opens as a plain tap opens it,
+    // with the refusal on its banner, because the scene is what the reader sees.
+    if case .paneAnswering(let paneID, let card, let answer) = intent {
+      switch await model.paneForAnswer(paneID) {
+      case .failure(let error):
+        present(host: host, model: model, target: target)
+        request?.scene.showFailure(error, on: target)
+      case .success(let pane):
+        present(host: host, model: model, target: target)
+        // The answer's verdict draws in the composer, which only the chat has. No keyboard:
+        // the reader asked for an answer, not to type.
+        request?.scene.showChat()
+        await model.answerPrompt(answer, card: card, on: pane)
+      }
+      return
+    }
 
     present(host: host, model: model, target: target)
     // Once, here, after the pane is up. Every early return above drops it, so a host that
@@ -251,6 +269,9 @@ final class TerminalPresenter {
       /// The pane, then `text` submitted to it once connected, if the pane still has
       /// `witness` (`Pane.sessionWitness`). The reset alert's Continue.
       case paneSending(String, witness: String, text: String)
+      /// The pane, then `answer` sent to it once connected, if fresh reads still show the
+      /// prompt `card` names. A permission prompt card's Approve or Deny.
+      case paneAnswering(String, card: PermissionPromptCard, answer: PermissionAnswer)
       case shell
       case host
     }

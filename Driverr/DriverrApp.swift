@@ -60,7 +60,8 @@ struct DriverrApp: App {
       let router = NotificationTapRouter(presenter: TerminalPresenter.shared)
       notificationTaps = router
       UNUserNotificationCenter.current().delegate = router
-      // The reset alert's Continue, registered before a card that offers it can arrive.
+      // The reset alert's Continue and a permission prompt's Approve and Deny, registered
+      // before a card that offers them can arrive.
       LiveNotificationCenter.registerCategories()
     }
 

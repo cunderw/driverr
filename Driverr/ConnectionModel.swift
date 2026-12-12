@@ -208,6 +208,9 @@ final class ConnectionModel {
       store: environment.announcedPanes
     )
     limitResets = LimitResetNotifier(host: host, center: environment.notifications)
+    // A blocked pane's card offers Approve and Deny only where the chat would. Weak, because
+    // the notifier is this object's own.
+    notifier.promptCard = { [weak self] pane in await self?.permissionPromptCard(for: pane) }
   }
 
   // MARK: - Which pane this host was last open on
@@ -988,6 +991,84 @@ final class ConnectionModel {
       let composers
     else { return }
     await composers.model(for: pane).send(text: text)
+  }
+
+  // MARK: - Answering a permission prompt from a notification
+
+  /// What the chat would offer for `pane`, read fresh, as a notification's card. `nil` when
+  /// the chat would not offer exactly Approve and Deny, or when a read failed or ran past the
+  /// set-up deadline. A `nil` card still posts; it only carries no actions.
+  ///
+  /// Uses the `Pane` it is given. A background refresh has only its snapshot, and a second
+  /// read of the tree here would announce again.
+  func permissionPromptCard(for pane: Pane) async -> PermissionPromptCard? {
+    // No read for a pane the rule cannot give a card.
+    guard pane.agent?.status == .blocked, pane.sessionWitness != nil,
+      let reads = await bounded({ [weak self] in await self?.promptReads(of: pane) }) ?? nil
+    else { return nil }
+    return PermissionPromptCard.card(pane: pane, transcript: reads.transcript, screen: reads.screen)
+  }
+
+  /// The pane a notification's answer is for, on a tree read just now, or why there is none:
+  /// `.notConnected` with no session, `.promptNoLongerWaiting` for a pane that has gone.
+  ///
+  /// A failure has no composer to say it in, so the caller puts it on the pane scene's
+  /// banner (`TerminalSceneModel.showFailure(_:on:)`).
+  func paneForAnswer(_ paneID: String) async -> Result<Pane, AppError> {
+    guard phase == .connected, let session else { return .failure(.notConnected(host: host.name)) }
+    await session.refresh()
+    guard let pane = session.reportedTree.pane(id: paneID) else {
+      return .failure(.promptNoLongerWaiting)
+    }
+    return .success(pane)
+  }
+
+  /// Sends a notification's Approve or Deny to `pane`, if fresh reads still show the prompt
+  /// the card was posted for. See `PermissionPromptCard.verdict(for:pane:transcript:screen:)`.
+  ///
+  /// It goes through the pane's composer either way. A send shows `Approved` or `Denied`, as
+  /// the chat's own chip does. A refusal shows `AppError.promptNoLongerWaiting` with nothing
+  /// sent. Not `submit(_:toPane:witness:)`, which returns silently on a mismatch.
+  ///
+  /// A tree that failed to read is no evidence the pane still waits, so it refuses too.
+  func answerPrompt(_ answer: PermissionAnswer, card: PermissionPromptCard, on pane: Pane) async {
+    guard phase == .connected, let session, let composers else { return }
+    let composer = composers.model(for: pane)
+    let reads: PromptReads? =
+      session.lastFailure == nil
+      ? await bounded({ [weak self] in await self?.promptReads(of: pane) }) ?? nil : nil
+    switch card.verdict(
+      for: answer, pane: pane, transcript: reads?.transcript, screen: reads?.screen)
+    {
+    case .send(let key): await composer.send(key)
+    case .refuse(let error): composer.refuse(error)
+    }
+  }
+
+  /// The two reads the prompt rule takes, both fresh.
+  private struct PromptReads: Sendable {
+    let transcript: Transcript?
+    let screen: PaneScreen?
+  }
+
+  /// Reads the pane's conversation and, while the chat would, its screen.
+  ///
+  /// **Fresh, not cached.** `loadIfNeeded()` keeps a page under thirty seconds old, and a
+  /// quiet refresh that fails keeps the old page on show. Either would be the old prompt. So a
+  /// read already out is awaited, another is taken, and a read that did not land is `nil`.
+  private func promptReads(of pane: Pane) async -> PromptReads? {
+    guard let transcripts else { return nil }
+    let chat = transcripts.model(for: pane)
+    await chat.currentLoad?.value
+    let before = chat.lastFetchedAt
+    chat.refresh()
+    await chat.currentLoad?.value
+    guard let after = chat.lastFetchedAt, after != before else { return nil }
+    let transcript = chat.transcript
+    guard PaneQuestionScreen.watches(agent: pane.agent, pendingCall: transcript?.pendingToolCall)
+    else { return PromptReads(transcript: transcript, screen: nil) }
+    let screen = try? await liveHerdr?.readScreen(of: pane, lines: PaneScreen.maximumLines)
+    return PromptReads(transcript: transcript, screen: screen)
   }
 
   func disconnect() async {

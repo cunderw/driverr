@@ -1307,11 +1307,13 @@ struct TerminalScreen: View {
       }
     case .failed(let error)?:
       // With a Retry, because most opens fail transiently. Not for a pane whose terminal
-      // Driverr cannot show at all, where a second attempt would only fail again.
+      // Driverr cannot show at all, where a second attempt would only fail again, nor for a
+      // notification's answer that was refused, where nothing is left to open.
       noticeBar(
         error.errorDescription ?? "The pane could not be opened.",
         textIdentifier: "terminal.error",
-        action: error == .paneTerminalUnavailable ? nil : "Retry",
+        action: error == .paneTerminalUnavailable || error == .promptNoLongerWaiting
+          ? nil : "Retry",
         actionIdentifier: "terminal.error.retry"
       ) {
         scene.retryOpen()
