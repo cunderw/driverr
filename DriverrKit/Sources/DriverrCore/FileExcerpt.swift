@@ -204,8 +204,12 @@ public struct FileExcerpt: Hashable, Sendable {
     return locate(FileEdit.fileLines(first.new)) ?? locate(FileEdit.fileLines(first.old))
   }
 
-  /// STUB for the red-first run.
-  public func focus(forLines wanted: ClosedRange<Int>) -> ClosedRange<Int>? { nil }
+  /// The lines a link asked for, cut to the lines that were read, or `nil` when the first of
+  /// them is past the end of what was read.
+  public func focus(forLines wanted: ClosedRange<Int>) -> ClosedRange<Int>? {
+    guard wanted.lowerBound <= lines.count else { return nil }
+    return max(1, wanted.lowerBound)...min(wanted.upperBound, lines.count)
+  }
 
   private func locate(_ needle: [String]) -> ClosedRange<Int>? {
     // An empty text (a deletion's `new`) matches anywhere, which says nothing.
@@ -296,12 +300,19 @@ public enum FileViewerCopy {
   /// The notice's spoken words for a line the edit wrote, after the line's own text.
   public static let editedLine = "edited"
 
-  /// The notice over the lines, or `nil` for none: the cut, and an edit that was asked for
-  /// and not found. A `Write` has no place to find, so it adds nothing.
+  /// The notice over the lines, or `nil` for none: the cut, an edit that was asked for and
+  /// not found, and a link's line past what was read. A `Write` has no place to find, so it
+  /// adds nothing. An edit wins over lines.
   public static func notice(
     for excerpt: FileExcerpt, edit: FileEdit?, lines: ClosedRange<Int>? = nil
   ) -> String? {
     guard !excerpt.isBinary else { return nil }
+    if edit == nil, let lines, excerpt.focus(forLines: lines) == nil {
+      let line = lines.lowerBound
+      return excerpt.isTruncated
+        ? truncated(size: excerpt.size) + " Line \(line) is past the part shown."
+        : "Line \(line) is past the end of the file."
+    }
     let notFound: Bool
     if let edit, case .replacements = edit.change {
       notFound = excerpt.editedLines(for: edit) == nil
@@ -316,8 +327,14 @@ public enum FileViewerCopy {
     }
   }
 
-  /// STUB for the red-first run.
-  public static func openLink(_ link: FileLink) -> String { "" }
+  /// The spoken action on a turn for one file its words link to: `Open pool.rs, line 70`.
+  public static func openLink(_ link: FileLink) -> String {
+    let name = link.path.split(separator: "/").last.map(String.init) ?? link.path
+    guard let lines = link.lines else { return "Open \(name)" }
+    return lines.count == 1
+      ? "Open \(name), line \(lines.lowerBound)"
+      : "Open \(name), lines \(lines.lowerBound) to \(lines.upperBound)"
+  }
 
   /// A line's spoken label: its number and its text.
   public static func lineLabel(_ number: Int, _ text: String) -> String {

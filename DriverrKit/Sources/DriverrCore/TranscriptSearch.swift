@@ -58,9 +58,20 @@ public struct TranscriptSearchQuery: Hashable, Sendable {
     while let found = haystack.range(of: needle, options: .literal, range: from..<haystack.endIndex) {
       let lower = scalars.distance(from: scalars.startIndex, to: found.lowerBound)
       let length = scalars.distance(from: found.lowerBound, to: found.upperBound)
-      let start = out.unicodeScalars.index(out.unicodeScalars.startIndex, offsetBy: lower)
-      let end = out.unicodeScalars.index(start, offsetBy: length)
-      out[start..<end].inlinePresentationIntent = .stronglyEmphasized
+      // Bold is added to each run's own intent, so a match in a code span keeps its face.
+      // The runs are read first, then written by offset with fresh indices.
+      let match = out.scalarRange(lower, lower + length)
+      let runs = out[match].runs[\.inlinePresentationIntent].map { intent, range in
+        (
+          intent,
+          out.unicodeScalars.distance(from: out.unicodeScalars.startIndex, to: range.lowerBound),
+          out.unicodeScalars.distance(from: out.unicodeScalars.startIndex, to: range.upperBound)
+        )
+      }
+      for (intent, runLower, runUpper) in runs {
+        out[out.scalarRange(runLower, runUpper)].inlinePresentationIntent =
+          (intent ?? []).union(.stronglyEmphasized)
+      }
       from = found.upperBound
     }
     return out

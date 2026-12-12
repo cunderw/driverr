@@ -97,7 +97,8 @@ struct FileLinkTests {
       ("src/pool.rs#L70", "src/pool.rs", 70...70),
       ("src/pool.rs", "src/pool.rs", nil),
       ("/srv/app/main.rs#L3", "/srv/app/main.rs", 3...3),
-      ("docs/naïve%20café.md", "docs/naïve café.md", nil),
+      // Encoded, as the markdown parser hands it over.
+      ("docs/na%C3%AFve%20caf%C3%A9.md", "docs/naïve café.md", nil),
       ("src/pool.rs#intro", "src/pool.rs", nil),
     ] as [(String, String, ClosedRange<Int>?)])
   func markdownTarget(target: String, path: String, lines: ClosedRange<Int>?) throws {

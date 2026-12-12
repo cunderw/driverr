@@ -29,8 +29,9 @@ public struct TranscriptTurnRender: Hashable, Sendable {
   /// Every inline string in `blocks` (paragraphs, heading titles, list items), keyed by the
   /// raw text the view asks with. Code and diff blocks are verbatim and not included.
   public let inlines: [String: Inline]
-  /// STUB for the red-first run.
-  public var fileLinks: [FileLink] { [] }
+  /// Every file the turn's words link to (`FileLink`), once each, in reading order. The chat
+  /// offers one spoken action per link, because the turn is one accessibility element.
+  public let fileLinks: [FileLink]
 
   public init(text: String, blocks: [TranscriptMarkdown.Block]) {
     self.text = text
@@ -40,6 +41,16 @@ public struct TranscriptTurnRender: Hashable, Sendable {
       inlines[raw] = Inline(attributed: TranscriptMarkdown.inline(raw))
     }
     self.inlines = inlines
+    var links: [FileLink] = []
+    for raw in Self.inlineStrings(in: blocks) {
+      guard let attributed = inlines[raw]?.attributed else { continue }
+      for run in attributed.runs {
+        if let url = run.link, let link = FileLink(url: url), !links.contains(link) {
+          links.append(link)
+        }
+      }
+    }
+    self.fileLinks = links
   }
 
   /// The parsed form of `raw`, parsing it now if this render does not hold it, as for a
