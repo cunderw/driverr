@@ -1,6 +1,7 @@
 import DriverrCore
 import DriverrHerdr
 import DriverrSSH
+import DriverrTranscript
 import Foundation
 import Testing
 
@@ -822,7 +823,7 @@ struct TerminalPresenterTests {
   /// connection of its own, from the pane the tree reports.
   private func postedCard(_ environment: AppEnvironment) async throws -> PermissionPromptCard {
     let probe = ConnectionModel(host: host, environment: environment)
-    await probe.connect(password: "hunter2", persistence: .promptEveryTime)
+    await probe.connect(password: "hunter2", persistence: .remember)
     await probe.session?.refresh()
     let pane = try #require(probe.session?.reportedTree.pane(id: "w1:p2"))
     let card = try #require(await probe.permissionPromptCard(for: pane))
