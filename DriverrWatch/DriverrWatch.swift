@@ -220,6 +220,9 @@ private struct BlockedPaneCard: View {
       text
       if let answers {
         AnswerButtons(answers: answers, theme: half)
+          // In the island the row sits low enough for the island's bottom corners to cut the
+          // buttons' outer corners. The Lock Screen card has its own padding.
+          .padding(.horizontal, showsGlyph ? 0 : 10)
       }
     }
   }
