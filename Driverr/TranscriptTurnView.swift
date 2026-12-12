@@ -674,11 +674,11 @@ private struct AgentEventBody: View {
 /// **Do not measure with two `Text`s, a `GeometryReader` and a `PreferenceKey`.** Two layout
 /// passes feeding state back into their own layout hung the app with several such turns on
 /// screen. `onGeometryChange` reports only the width, which nothing here feeds back into,
-/// and each block is then measured with one synchronous `NSString.boundingRect`.
+/// and each block is then measured with one synchronous `boundingRect`.
 ///
 /// The budget is shared across blocks by `TranscriptMarkdown.allowances(forLineCounts:budget:)`,
-/// tested in `DriverrCore`. Prose is measured in the body font, each run in the face it draws
-/// in (`TurnLineMeasure`). Code and diffs never wrap, so their line count is exact.
+/// tested in `DriverrCore`. Prose and headings are measured in the faces they draw in, run by
+/// run (`TurnLineMeasure`). Code and diffs never wrap, so their line count is exact.
 ///
 /// Before the first layout the estimate is the source line count, which can only
 /// under-count. The turn is bounded from its first frame and can only grow toward the
@@ -777,8 +777,8 @@ private struct MeasuredTurnBody: View {
       // characters would over-count lines and cut the turn early.
       case .paragraph(let raw):
         wrappedLines(of: render.inline(raw))
-      case .heading(let title, _):
-        wrappedLines(of: render.inline(title))
+      case .heading(let title, let level):
+        wrappedLines(of: render.inline(title), font: TurnLineMeasure.headingFont(level: level))
       case .list(let items, _):
         // One line per item, not measured: the marker column makes items narrower than the
         // turn, and measuring at the turn's width would be wrong.
@@ -794,30 +794,28 @@ private struct MeasuredTurnBody: View {
 
   /// The rendered line count of `text` at the measured width, or its source line count
   /// before the first layout has reported one.
-  private func wrappedLines(of text: AttributedString) -> Int {
+  private func wrappedLines(
+    of text: AttributedString, font: UIFont = .preferredFont(forTextStyle: .body)
+  ) -> Int {
     guard width > 0 else {
       return max(1, text.characters.split(separator: "\n", omittingEmptySubsequences: false).count)
     }
-    return TurnLineMeasure.lines(of: text, width: width)
+    return TurnLineMeasure.lines(of: text, width: width, font: font)
   }
 }
 
-/// How many lines a turn's inline text wraps to at a width, in the body font.
+/// How many lines a turn's inline text wraps to at a width, in the body font or a heading's.
 ///
 /// **Each run in the face it draws in.** Inline code draws monospaced and bold draws bold,
 /// both wider than the body face. Measured as plain body text, a paragraph with a long path
 /// in it counted a line short, and its allowance then cut it with "…" and no Show all.
 enum TurnLineMeasure {
-  /// STUB for the red-first run: `font` is ignored.
-  static func lines(of text: AttributedString, width: CGFloat, font: UIFont) -> Int {
-    lines(of: text, width: width)
-  }
-
-  /// STUB for the red-first run.
-  static func headingFont(level: Int) -> UIFont { .preferredFont(forTextStyle: .body) }
-
-  static func lines(of text: AttributedString, width: CGFloat) -> Int {
-    let body = UIFont.preferredFont(forTextStyle: .body)
+  /// `text`'s line count at `width`, its runs in `font` (the body font by default) or its
+  /// code or bold variant, over `font`'s own line height.
+  static func lines(
+    of text: AttributedString, width: CGFloat, font: UIFont = .preferredFont(forTextStyle: .body)
+  ) -> Int {
+    let body = font
     let measured = NSMutableAttributedString()
     for run in text.runs {
       measured.append(
@@ -841,6 +839,15 @@ enum TurnLineMeasure {
     }
     guard isBold, let bold = body.fontDescriptor.withSymbolicTraits(.traitBold) else { return body }
     return UIFont(descriptor: bold, size: 0)
+  }
+
+  /// The face a heading draws in, as `TranscriptMarkdownView.headingFont(level:)` draws it.
+  static func headingFont(level: Int) -> UIFont {
+    switch level {
+    case 1: .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .title3).pointSize, weight: .bold)
+    case 2: .preferredFont(forTextStyle: .headline)
+    default: .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .semibold)
+    }
   }
 }
 

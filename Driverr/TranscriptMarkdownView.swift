@@ -110,6 +110,7 @@ struct TranscriptMarkdownView: View {
     return emphasis.map { $0.emphasized(linked) } ?? linked
   }
 
+  /// `TurnLineMeasure.headingFont(level:)` measures in the same faces; change both together.
   private static func headingFont(level: Int) -> Font {
     switch level {
     case 1: .title3.weight(.bold)
