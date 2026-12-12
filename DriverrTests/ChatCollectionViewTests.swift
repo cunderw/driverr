@@ -437,8 +437,7 @@ struct ChatCollectionViewTests {
   private func pumpAwaiting(until condition: () -> Bool, budget: Int = 40) async {
     for _ in 0..<budget {
       if condition() { return }
-      await Task.yield()
-      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+      try? await Task.sleep(for: .milliseconds(10))
     }
   }
 
@@ -982,11 +981,10 @@ struct ChatCollectionViewTests {
       let restingOffset = collection.contentOffset.y
       collection.scrollRectToVisible(
         CGRect(x: 0, y: restingOffset - 100, width: 10, height: 40), animated: false)
-      for _ in 0..<40 {
+      pump(until: {
         collection.layoutIfNeeded()
-        if abs(collection.contentOffset.y - restingOffset) > 0.5 { break }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-      }
+        return abs(collection.contentOffset.y - restingOffset) > 0.5
+      })
       // And then let the owner converge, which is where the defect wrote the reader back.
       settle(collection)
       let offsetAfterFocusScroll = collection.contentOffset.y
