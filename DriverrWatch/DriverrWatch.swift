@@ -225,7 +225,14 @@ private struct BlockedPaneCard: View {
           .padding(.horizontal, showsGlyph ? 0 : 10)
       }
     }
+    // Both presentations stop at 160 pt. With the buttons, the island has 7 pt to spare at
+    // the default size and cut the buttons in half at xxxLarge, so the card does not grow
+    // past the default size while it shows them.
+    .dynamicTypeSize(answers == nil ? Self.anySize : Self.sizeWithButtons)
   }
+
+  private static let anySize = DynamicTypeSize.xSmall...DynamicTypeSize.accessibility5
+  private static let sizeWithButtons = DynamicTypeSize.xSmall...DynamicTypeSize.large
 
   private var text: some View {
     HStack(alignment: .top, spacing: 8) {
@@ -241,6 +248,8 @@ private struct BlockedPaneCard: View {
         Text(state.detail(isStale: isStale))
           .font(.subheadline)
           .foregroundStyle(isStale ? AnyShapeStyle(.secondary) : AnyShapeStyle(.foreground))
+          // One line under the buttons, as the caption below.
+          .lineLimit(answers == nil ? 2 : 1)
         // The blocked pane's own caption. A calm card has no single pane, so `context` is `nil`.
         // No `lineLimit(1)`, which let a long title push the host name off; the stack's
         // two-line limit bounds it.
