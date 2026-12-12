@@ -919,23 +919,46 @@ struct TerminalPresenterTests {
     #expect(composer?.failure == .promptNoLongerWaiting)
   }
 
-  @Test("a card for a pane that has gone opens no scene and shows the refusal on the host")
-  func anAnswerToAGonePaneOpensNothing() async throws {
+  /// The scene is built before the view starts it, and its first `select` clears the
+  /// target's notice. Opening a pane missing from the tree writes none of its own, so the
+  /// refusal must outlive both.
+  @Test("a card for a pane that has gone opens it as a plain tap does, with the refusal on its banner")
+  func anAnswerToAGonePaneSaysSoOnTheScene() async throws {
     let control = FakeControl()
-    let (presenter, registry, _) = answering(
+    let (presenter, _, _) = answering(
       Conversation(Self.waiting(on: "cargo test")), control: control)
     let card = PermissionPromptCard(paneWitness: "term_w9p9", promptWitness: "toolu_1_0")
-    // A scene already up on the host would cover the host screen that says so.
-    await presenter.open(hostID: host.id, paneID: "w1:p1")
-    #expect(presenter.request != nil)
 
     await presenter.open(
       hostID: host.id, intent: .paneAnswering("w9:p9", card: card, answer: .approve))
 
-    #expect(presenter.request == nil)
+    let scene = try #require(presenter.request).scene
+    #expect(scene.current == .pane(id: "w9:p9"))
+    // What the view does on appearance, then everything the open queued.
+    scene.start()
+    await scene.settle()
+    #expect(scene.notice == .failed(.promptNoLongerWaiting))
     #expect(await control.sent.isEmpty)
-    let model = try #require(registry.existingModel(for: host.id))
-    #expect(model.commandFailure == .promptNoLongerWaiting)
+  }
+
+  /// A scene already up on the host switches to the gone pane in `present`, synchronously.
+  @Test("a card for a pane that has gone, over a scene already up, says so on that scene")
+  func anAnswerToAGonePaneOverAStandingScene() async throws {
+    let control = FakeControl()
+    let (presenter, _, _) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let card = PermissionPromptCard(paneWitness: "term_w9p9", promptWitness: "toolu_1_0")
+    await presenter.open(hostID: host.id, paneID: "w1:p1")
+    let scene = try #require(presenter.request).scene
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w9:p9", card: card, answer: .approve))
+
+    #expect(presenter.request?.scene === scene)
+    #expect(scene.current == .pane(id: "w9:p9"))
+    await scene.settle()
+    #expect(scene.notice == .failed(.promptNoLongerWaiting))
+    #expect(await control.sent.isEmpty)
   }
 
   @Test("an answer on a host that would have to ask sends nothing")

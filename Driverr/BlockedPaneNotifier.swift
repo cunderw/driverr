@@ -80,8 +80,22 @@ final class BlockedPaneNotifier {
   /// sets it, because the reads go through its connection.
   var promptCard: (@MainActor (Pane) async -> PermissionPromptCard?)?
 
-  init(host: DriverrCore.Host, center: any NotificationScheduling, store: any AnnouncedPaneStore) {
+  /// How long one pass may spend on `promptCard` reads, for every pane together. A pane still
+  /// unread when it runs out is posted plain, with no actions.
+  ///
+  /// One budget for the pass, not one per pane, because the reads come after the announced
+  /// set is written and before the cards and the Live Activity update go out. A background
+  /// refresh has about thirty seconds in all, and a handshake can take most of them; a pane
+  /// that missed its card then would never get one. Five seconds covers a transcript and a
+  /// screen read for a few panes on a working link, and leaves the rest of the run alone.
+  private let promptReadBudget: Duration
+
+  init(
+    host: DriverrCore.Host, center: any NotificationScheduling, store: any AnnouncedPaneStore,
+    promptReadBudget: Duration = .seconds(5)
+  ) {
     self.host = host
+    self.promptReadBudget = promptReadBudget
     self.center = center
     self.store = store
   }
@@ -167,8 +181,9 @@ final class BlockedPaneNotifier {
     // Only panes the rule still holds as blocked. A poll during any `await` above runs
     // `update` again, and a pane answered in the meantime would otherwise get a card that
     // nothing withdraws.
+    let readsEnd = ContinuousClock.now + promptReadBudget
     for pane in outcome.announce where alerts.announced.contains(pane.id) {
-      let card = await promptCard?(pane)
+      let card = await promptCard(for: pane, before: readsEnd)
       // Again after the read, for the same reason: a poll during it can answer the pane.
       guard alerts.announced.contains(pane.id) else { continue }
       var userInfo = [
@@ -191,7 +206,46 @@ final class BlockedPaneNotifier {
     }
   }
 
+  /// `promptCard`'s answer for `pane`, or `nil` once `end` has passed. The read is left to
+  /// finish on its own: nothing under it checks cancellation, and its answer is dropped.
+  private func promptCard(for pane: Pane, before end: ContinuousClock.Instant) async
+    -> PermissionPromptCard?
+  {
+    guard let promptCard else { return nil }
+    let left = end - ContinuousClock.now
+    guard left > .zero else { return nil }
+    return await withCheckedContinuation { continuation in
+      let race = PromptReadRace(continuation)
+      Task { @MainActor in race.settle(await promptCard(pane)) }
+      race.deadline = Task { @MainActor in
+        try? await Task.sleep(for: left)
+        guard !Task.isCancelled else { return }
+        race.settle(nil)
+      }
+    }
+  }
+
   private func notificationID(for paneID: String) -> String {
     BlockedPaneAlerts.notificationID(hostID: host.id, paneID: paneID)
+  }
+}
+
+/// A prompt read and the pass's deadline, resolved once with the read's card or `nil`. The
+/// shape of `ConnectionModel`'s `SetUpRace`, which is private to that file.
+@MainActor
+private final class PromptReadRace {
+  private var continuation: CheckedContinuation<PermissionPromptCard?, Never>?
+  var deadline: Task<Void, Never>?
+
+  init(_ continuation: CheckedContinuation<PermissionPromptCard?, Never>) {
+    self.continuation = continuation
+  }
+
+  func settle(_ card: PermissionPromptCard?) {
+    guard let continuation else { return }
+    self.continuation = nil
+    deadline?.cancel()
+    deadline = nil
+    continuation.resume(returning: card)
   }
 }

@@ -134,18 +134,20 @@ final class TerminalPresenter {
     await model.settledPhase()
     guard model.phase == .connected else { return }
 
-    // An answer reads the tree first. A pane that has gone gets no scene, and a scene already
-    // up is ended, so the host screen shows the refusal (`ConnectionModel.paneForAnswer`).
+    // An answer reads the tree first. A pane that has gone opens as a plain tap opens it,
+    // with the refusal on its banner, because the scene is what the reader sees.
     if case .paneAnswering(let paneID, let card, let answer) = intent {
-      guard let pane = await model.paneForAnswer(paneID) else {
-        dismiss()
-        return
+      switch await model.paneForAnswer(paneID) {
+      case .failure(let error):
+        present(host: host, model: model, target: target)
+        request?.scene.showFailure(error, on: target)
+      case .success(let pane):
+        present(host: host, model: model, target: target)
+        // The answer's verdict draws in the composer, which only the chat has. No keyboard:
+        // the reader asked for an answer, not to type.
+        request?.scene.showChat()
+        await model.answerPrompt(answer, card: card, on: pane)
       }
-      present(host: host, model: model, target: target)
-      // The answer's verdict draws in the composer, which only the chat has. No keyboard: the
-      // reader asked for an answer, not to type.
-      request?.scene.showChat()
-      await model.answerPrompt(answer, card: card, on: pane)
       return
     }
 

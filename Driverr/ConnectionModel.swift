@@ -1009,20 +1009,18 @@ final class ConnectionModel {
     return PermissionPromptCard.card(pane: pane, transcript: reads.transcript, screen: reads.screen)
   }
 
-  /// The pane a notification's answer is for, on a tree read just now, so a pane that has gone
-  /// is seen before a scene is opened on it.
+  /// The pane a notification's answer is for, on a tree read just now, or why there is none:
+  /// `.notConnected` with no session, `.promptNoLongerWaiting` for a pane that has gone.
   ///
-  /// A pane that has gone has no composer to say so, so the refusal goes where the host
-  /// screen shows a failed command (`commandFailure`). That screen is the one on show: the
-  /// caller presents no pane.
-  func paneForAnswer(_ paneID: String) async -> Pane? {
-    guard phase == .connected, let session else { return nil }
+  /// A failure has no composer to say it in, so the caller puts it on the pane scene's
+  /// banner (`TerminalSceneModel.showFailure(_:on:)`).
+  func paneForAnswer(_ paneID: String) async -> Result<Pane, AppError> {
+    guard phase == .connected, let session else { return .failure(.notConnected(host: host.name)) }
     await session.refresh()
     guard let pane = session.reportedTree.pane(id: paneID) else {
-      commandFailure = .promptNoLongerWaiting
-      return nil
+      return .failure(.promptNoLongerWaiting)
     }
-    return pane
+    return .success(pane)
   }
 
   /// Sends a notification's Approve or Deny to `pane`, if fresh reads still show the prompt

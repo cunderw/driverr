@@ -566,7 +566,30 @@ final class TerminalSceneModel {
     model.onLoss = { [weak self] in self?.connectionLost() }
     guard warm.current == nil else { return }
     select(initialTarget)
+    // After the select, which clears the target's notice.
+    if let held = failureAtStart {
+      failureAtStart = nil
+      notices[held.target] = .failed(held.error)
+    }
   }
+
+  /// Says on `target`'s banner why something asked for there did not happen. A
+  /// notification's Approve or Deny for a pane that has gone, or a link that is not up,
+  /// ends here, because the pane scene is what the reader sees after the tap.
+  ///
+  /// Held until `start()` for a scene not yet on screen, because the first `select` clears
+  /// the target's notice. Nothing an open of a pane missing from the tree does writes a
+  /// notice: `openController` and `makeObserver` both stop at the missing pane.
+  func showFailure(_ error: AppError, on target: TerminalTarget) {
+    guard warm.current != nil else {
+      failureAtStart = (target, error)
+      return
+    }
+    notices[target] = .failed(error)
+  }
+
+  /// A failure asked for before `start()`. See `showFailure(_:on:)`.
+  private var failureAtStart: (target: TerminalTarget, error: AppError)?
 
   /// Makes `target` the one being looked at.
   ///

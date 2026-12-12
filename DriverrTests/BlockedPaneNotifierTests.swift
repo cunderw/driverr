@@ -331,6 +331,34 @@ struct BlockedPaneNotifierTests {
     #expect(await center.posts.isEmpty)
   }
 
+  /// A slow link must not cost a pane its card. The reads come after the announced set is
+  /// written, so a card not posted then is never posted.
+  @Test("panes still unread when the pass's read budget runs out are posted plain")
+  func aSlowReadPostsPlainCards() async {
+    let center = FakeNotificationCenter(status: .authorized)
+    let notifier = BlockedPaneNotifier(
+      host: host, center: center, store: InMemoryAnnouncedPaneStore(),
+      promptReadBudget: .milliseconds(100))
+    let card = card
+    // Far past the budget, and answering with a card, so a wait for it shows as a category.
+    notifier.promptCard = { _ in
+      try? await Task.sleep(for: .seconds(3))
+      return card
+    }
+
+    await notifier.sessionChanged(
+      to: tree([pane("w1:p1", status: .blocked), pane("w1:p3", status: .blocked)]),
+      isAppActive: false)
+
+    let posts = await center.posts
+    #expect(posts.map(\.id) == [
+      BlockedPaneAlerts.notificationID(hostID: host.id, paneID: "w1:p1"),
+      BlockedPaneAlerts.notificationID(hostID: host.id, paneID: "w1:p3"),
+    ])
+    #expect(posts.allSatisfy { $0.categoryID == nil })
+    #expect(posts.allSatisfy { $0.userInfo[NotificationTapRouter.promptWitnessKey] == nil })
+  }
+
   @Test("a pane that is already blocked is not posted about again")
   func alreadyBlockedIsSilent() async {
     let center = FakeNotificationCenter(status: .authorized)
