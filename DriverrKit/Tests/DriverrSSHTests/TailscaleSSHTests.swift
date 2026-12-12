@@ -460,3 +460,29 @@ private enum RawNoneClient {
     }
   }
 }
+
+extension TailscaleSSHTests {
+  /// #213, the line-257 flake. The server sends the sign-in banner and ends authentication
+  /// at once. The banner is in the transport's stream before `authenticate` throws, but the
+  /// watcher can read it after `settleAuthentication` has cancelled it, which drops it. Run
+  /// 500 times at once so the race shows: 497 of 500 failed on 44a8e02, and the real server
+  /// (`.deny` with the check banner) dropped it 3 times in 400.
+  @Test("a sign-in banner sent before authentication ends still reaches onSignIn", arguments: 0..<500)
+  func signInBannerBeforeAnImmediateCloseReachesOnSignIn(run: Int) async throws {
+    let transport = FakeSSHTransport(
+      acceptsCredentials: false,
+      authenticationBanner: Self.checkBanner,
+      refusalClosesTheConnection: true
+    )
+    let coordinator = ConnectionCoordinator(transport: transport)
+    let log = EventLog()
+    try? await coordinator.connect(
+      to: DriverrCore.Host(name: "t", hostname: "127.0.0.1", port: 22, username: "carson"),
+      validator: TrustingValidator(),
+      credential: .none,
+      onSignIn: { url in log.record("signIn: \(url.absoluteString)") }
+    )
+    await coordinator.disconnect()
+    #expect(log.events == ["signIn: https://login.tailscale.com/a/1a2b3c4d5e6f"])
+  }
+}
