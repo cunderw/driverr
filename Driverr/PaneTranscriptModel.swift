@@ -671,6 +671,8 @@ final class PaneTranscriptModel {
     // A reveal belongs to the page being thrown away.
     revealRequest = nil
     unreachedMatch = nil
+    matchEmphasis = nil
+    isRevealWanted = false
     resolvedFrom = nil
     lastFetchedAt = nil
     // The baseline belongs to the page being thrown away.
@@ -737,7 +739,17 @@ final class PaneTranscriptModel {
     let speechRecordsAfter: Int
     /// The record's own timestamp, so a record that made no turn stops the reach.
     let recordedAt: Date?
+    /// What was searched for, so the revealed turn can show the words in bold.
+    var query: TranscriptSearchQuery? = nil
   }
+
+  /// The revealed turn and the words to show in bold in it, or `nil`. Kept after the reveal is
+  /// consumed, until the next reveal or a new file.
+  private(set) var matchEmphasis: ChatMatchEmphasis?
+
+  /// Whether the reveal in flight may still be published. `abandonReveal()` clears it, so a
+  /// reach that lands after the reader left opens nothing later.
+  private var isRevealWanted = false
 
   /// What the chat is asked to show, published only once the page holding it is on screen,
   /// and `nil` otherwise. The chat consumes it once applied (`consumeReveal(_:)`), so a later
@@ -769,11 +781,13 @@ final class PaneTranscriptModel {
     closeAllSubagents()
     revealRequest = nil
     unreachedMatch = nil
+    matchEmphasis = nil
+    isRevealWanted = true
     if case .ready(let source, let page) = state, !hasMovedOn,
       source.file.path == target.filePath,
       let id = TranscriptReach.turn(matching: target.recordID, in: page.turns)
     {
-      publishReveal(.turn(id))
+      publishReveal(.turn(id), emphasizing: target.query)
       return
     }
     currentLoad?.cancel()
@@ -818,11 +832,17 @@ final class PaneTranscriptModel {
       turnsWanted = reached.wanted
       settle(.ready(source, reached.page), resolvedFrom: asked, keepingPick: keepingPick)
       switch reached.step {
-      case .found(let id): publishReveal(.turn(id))
+      case .found(let id): publishReveal(.turn(id), emphasizing: target.query)
       case .outOfReach:
         unreachedMatch = target
         publishReveal(.startOfPage)
-      case .notATurn, .widen, nil: break
+      case .notATurn:
+        // The record drew no turn (a client envelope, an interrupt marker). The turn written
+        // next is where it sits in the conversation; with no timestamp, the end.
+        if let id = target.recordedAt.flatMap({ TranscriptReach.turn(at: $0, in: reached.page.turns) }) {
+          publishReveal(.turn(id))
+        }
+      case .widen, nil: break
       }
       loadSubagentListIfNeeded()
     } catch {
@@ -858,14 +878,30 @@ final class PaneTranscriptModel {
     }
   }
 
-  private func publishReveal(_ place: ChatReveal.Place) {
+  private func publishReveal(_ place: ChatReveal.Place, emphasizing query: TranscriptSearchQuery? = nil) {
+    guard isRevealWanted else {
+      unreachedMatch = nil
+      return
+    }
     Self.lastRevealSerial += 1
     revealRequest = ChatReveal(serial: Self.lastRevealSerial, place: place)
+    if case .turn(let id) = place, let query {
+      matchEmphasis = ChatMatchEmphasis(turnID: id, query: query)
+    }
   }
 
   /// The chat applied `serial`; nothing more is asked of it.
   func consumeReveal(_ serial: Int) {
     if revealRequest?.serial == serial { revealRequest = nil }
+  }
+
+  /// The reader left the chat. A reveal not yet applied is dropped, and one still being
+  /// reached lands its page but publishes nothing, so a later open of the pane starts at the
+  /// end and its pane switches jump as usual. The paging row's note goes with it.
+  func abandonReveal() {
+    isRevealWanted = false
+    revealRequest = nil
+    unreachedMatch = nil
   }
 
   // MARK: - Paging back through the file
@@ -908,7 +944,7 @@ final class PaneTranscriptModel {
         let id = TranscriptReach.turn(matching: unreached.recordID, in: wider.turns)
       {
         unreachedMatch = nil
-        publishReveal(.turn(id))
+        publishReveal(.turn(id), emphasizing: unreached.query)
       }
     } catch {
       guard !Task.isCancelled else { return }

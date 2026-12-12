@@ -59,6 +59,9 @@ struct TranscriptTurnView: View {
   /// Opens a file in the file viewer: the path, already resolved, and the edit to find in it.
   /// `nil` where there is no viewer, and no card or row is then tappable.
   var onOpenFile: ((String, FileEdit?) -> Void)? = nil
+  /// The search query to draw in bold in this turn's words, for the turn a search result
+  /// opened at, or `nil`.
+  var emphasis: TranscriptSearchQuery? = nil
 
   /// How many lines of a bounded (not newest, not expanded) turn are drawn before `Show all`.
   /// Compared against measured wrapped lines, not source lines.
@@ -333,7 +336,7 @@ struct TranscriptTurnView: View {
       if let bodyText = turn.text, !bodyText.isEmpty {
         // A slash command or `!` line is shown verbatim and monospaced, not as markdown.
         if isHuman || turn.isCommand {
-          Text(bodyText)
+          Text(emphasis.map { $0.emphasized(AttributedString(bodyText)) } ?? AttributedString(bodyText))
             .font(turn.isCommand ? .callout.monospaced() : .body)
             .textSelection(.enabled)
             .frame(maxWidth: isHuman ? nil : .infinity, alignment: .leading)
@@ -385,6 +388,7 @@ struct TranscriptTurnView: View {
       identifier: identifier,
       initialWidth: estimatedContentWidth,
       onToggleExpand: onToggleExpand,
+      emphasis: emphasis,
       // A patch in the message opens its file at the first hunk.
       openDiff: onOpenFile == nil
         ? nil : { diff in opener(diff.filePath, FileEdit(firstHunkOf: diff)) }
@@ -662,6 +666,8 @@ private struct MeasuredTurnBody: View {
   /// `TranscriptTurnView.estimatedContentWidth`.
   let initialWidth: CGFloat
   let onToggleExpand: () -> Void
+  /// See `TranscriptMarkdownView.emphasis`.
+  let emphasis: TranscriptSearchQuery?
   /// See `TranscriptMarkdownView.openDiff`.
   let openDiff: ((TranscriptDiff) -> (() -> Void)?)?
 
@@ -670,8 +676,9 @@ private struct MeasuredTurnBody: View {
   init(
     render: TranscriptTurnRender, isBounded: Bool, lineLimit: Int, isExpanded: Bool,
     identifier: String, initialWidth: CGFloat, onToggleExpand: @escaping () -> Void,
-    openDiff: ((TranscriptDiff) -> (() -> Void)?)? = nil
+    emphasis: TranscriptSearchQuery? = nil, openDiff: ((TranscriptDiff) -> (() -> Void)?)? = nil
   ) {
+    self.emphasis = emphasis
     self.openDiff = openDiff
     self.render = render
     self.isBounded = isBounded
@@ -691,7 +698,8 @@ private struct MeasuredTurnBody: View {
 
     VStack(alignment: .leading, spacing: 4) {
       TranscriptMarkdownView(
-        render: render, allowances: allowances, contentWidth: width, openDiff: openDiff)
+        render: render, allowances: allowances, contentWidth: width, openDiff: openDiff,
+        emphasis: emphasis)
         // **One element for the whole turn.** UI tests count turns, read labels and measure
         // `frame.maxY` by this identifier, and need exactly one element spanning the body.
         // It is also one thing somebody said, for a screen reader.

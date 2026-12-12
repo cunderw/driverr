@@ -456,6 +456,9 @@ struct PaneChatView: View {
       autoLoadFailed = false
       readerState = ChatReaderState()
     }
+    // A reveal still in flight, or published and never shown, is dropped when the reader
+    // leaves, so a later open of the pane starts at the end. See `abandonReveal()`.
+    .onDisappear { model.abandonReveal() }
     .onChange(of: model.pane.id) {
       isShowingScreen = false
       isChoosingFile = false
@@ -549,14 +552,19 @@ struct PaneChatView: View {
             isPagingBack: shown.isPagingBack,
             pagingError: shown.lastPagingError?.errorDescription,
             activity: footActivity,
-            isMatchFurtherBack: shown.isMatchFurtherBack
+            isMatchFurtherBack: shown.isMatchFurtherBack,
+            matchEmphasis: shown.matchEmphasis
           ),
           jumpToken: jumpToken,
           expansionToken: expansionToken,
           // Published once the page holding the turn has landed. See `PaneTranscriptModel.reveal`.
           reveal: shown.revealRequest,
           onRevealApplied: { applied in
-            if case .turn(let id) = applied.place { focusedTurnID = id }
+            if case .turn(let id) = applied.place {
+              focusedTurnID = id
+              // Whole, so a match past the turn's line bound is on screen in bold.
+              shown.expanded.insert(id)
+            }
             shown.consumeReveal(applied.serial)
           },
           dismissesKeyboardImmediately: isComposerCollapsed,
@@ -876,7 +884,8 @@ struct PaneChatView: View {
         toggleExpand(FileEdit.expansionKey(turnID: turn.id, callIndex: index))
       },
       paneDirectory: model.pane.directory,
-      onOpenFile: { path, edit in openFile(path, edit: edit) }
+      onOpenFile: { path, edit in openFile(path, edit: edit) },
+      emphasis: shown.matchEmphasis.flatMap { $0.turnID == turn.id ? $0.query : nil }
     )
     // Whether `@AccessibilityFocusState` reaches across a `UIHostingConfiguration` cannot be
     // tested in-process (see `HostedProbe`), so it is kept rather than replaced by an equally

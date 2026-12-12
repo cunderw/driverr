@@ -949,7 +949,7 @@ public struct FakeTranscriptHost: Sendable {
     guard line.contains(#""uuid":""#) else { return nil }
     let injected = line.contains(#""isMeta":true"#) || line.contains(#""isSidechain":true"#)
     if line.contains(#""type":"user""#), !injected, !line.contains(#""toolUseResult":"#),
-      !line.contains(#""tool_use_id":"#)
+      !line.contains(#""tool_use_id":"#), !line.contains(#""isCompactSummary":true"#)
     {
       return .user
     }

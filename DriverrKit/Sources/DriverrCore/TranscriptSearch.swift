@@ -43,6 +43,29 @@ public struct TranscriptSearchQuery: Hashable, Sendable {
         }))
   }
 
+  /// `text` with every occurrence of the query in bold, as the result snippet draws its match.
+  ///
+  /// Matched as the search matched: ASCII letters folded, whitespace runs in the query as one
+  /// space. The fold changes no scalar's count, so an offset in the folded text is an offset in
+  /// `text`. Words split across markdown styling or blocks are not found.
+  public func emphasized(_ text: AttributedString) -> AttributedString {
+    var out = text
+    let haystack = Self.folded(String(text.characters))
+    let needle = Self.folded(TranscriptSearchSnippet.collapsingWhitespace(self.text))
+    guard !needle.isEmpty else { return out }
+    let scalars = haystack.unicodeScalars
+    var from = haystack.startIndex
+    while let found = haystack.range(of: needle, options: .literal, range: from..<haystack.endIndex) {
+      let lower = scalars.distance(from: scalars.startIndex, to: found.lowerBound)
+      let length = scalars.distance(from: found.lowerBound, to: found.upperBound)
+      let start = out.unicodeScalars.index(out.unicodeScalars.startIndex, offsetBy: lower)
+      let end = out.unicodeScalars.index(start, offsetBy: length)
+      out[start..<end].inlinePresentationIntent = .stronglyEmphasized
+      from = found.upperBound
+    }
+    return out
+  }
+
   /// See `jsonEscaped`.
   public static func jsonEscaped(_ text: String) -> String {
     var out = ""
@@ -415,13 +438,21 @@ public enum TranscriptReach {
   /// The first turn the record made, or `nil`.
   ///
   /// The parser names a record's first turn by the record's id and every later one
-  /// `"<id>#<n>"`. A record can make no turn at all: a compacted summary or injected text is
-  /// searched as a person's words and drawn as nothing.
+  /// `"<id>#<n>"`. A record can make no turn at all: a client envelope or an interrupt marker
+  /// is searched as a person's words and drawn as nothing. See `turn(at:in:)`.
   public static func turn(matching recordID: String, in turns: [TranscriptTurn])
     -> TranscriptTurn.ID?
   {
     let numbered = recordID + "#"
     return turns.first { $0.id == recordID || $0.id.hasPrefix(numbered) }?.id
+  }
+
+  /// The first turn written at or after `recordedAt`, or `nil`.
+  ///
+  /// Where a record that drew no turn sits in the conversation: a client envelope or an
+  /// interrupt marker is followed by the turn it led to. A turn with no time is skipped.
+  public static func turn(at recordedAt: Date, in turns: [TranscriptTurn]) -> TranscriptTurn.ID? {
+    turns.first { turn in turn.at.map { $0 >= recordedAt } ?? false }?.id
   }
 
   /// How many turns the first page asks for.
@@ -506,7 +537,7 @@ public enum TranscriptSearchCopy {
   }
 
   /// The paging row's line when the match is further back than the reveal reached.
-  public static let matchIsEarlier = "The match is further back. Load more to reach it."
+  public static let matchIsEarlier = "The match is in an earlier turn."
 
   /// The failed row's title.
   public static func failed(_ failure: TranscriptSearchFailure) -> String {

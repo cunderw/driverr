@@ -142,6 +142,15 @@ struct ChatRowInputs: Equatable {
   var activity: ChatActivity?
   /// Whether the paging row says a search match is further back than the page.
   var isMatchFurtherBack = false
+  /// The revealed turn and the words it shows in bold. See `ChatMatchEmphasis`.
+  var matchEmphasis: ChatMatchEmphasis? = nil
+}
+
+/// A search result's turn and the query to draw in bold inside it, as the result's snippet
+/// draws it, so a match deep in a long turn can be found.
+struct ChatMatchEmphasis: Equatable {
+  let turnID: TranscriptTurn.ID
+  let query: TranscriptSearchQuery
 }
 
 /// The chat's scroll position, with one writer and one reader.
@@ -465,12 +474,8 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// conversation, which both put unmeasured items before the tail.
     private var tailWalkBudget = 0
     private let tailWalkPasses = 40
-    /// Passes `walkTowardTheReveal()` may still spend. Armed by a reveal, retired once the item
-    /// is visible on a settled layout, or by the reader's own scroll.
-    private var revealWalkBudget = 0
-    private let revealWalkPasses = 40
     /// Whether SwiftUI is told `isNearStart` is false whatever it is, from a reveal until the
-    /// reader scrolls. See `reveal(_:)`.
+    /// layout is first out of the near-start zone. See `reveal(_:)` and `report()`.
     private var masksNearStart = false
     /// The turn the `.reply` item follows in the applied snapshot, or `nil`.
     private var replyAfter: TranscriptTurn.ID?
@@ -573,7 +578,6 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
       // An explicit request outranks a pending non-pan scroll, whose anchor would otherwise
       // land a pass later.
       offsetBeforeNonPanScroll = nil
-      revealWalkBudget = 0
       masksNearStart = false
       place = place.applying(.jumpedToLatest)
       reconcile()
@@ -613,12 +617,14 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
 
     /// Holds the revealed item at the top of the visible region.
     ///
-    /// - The tail walk stops, and a bounded walk toward the item starts
-    ///   (`walkTowardTheReveal()`), because the `.reading` offset is computed from estimated
-    ///   frames until the cells near the item are measured.
-    /// - `isNearStart` is held false for SwiftUI until the reader scrolls (`masksNearStart`).
-    ///   A reveal near the front is not the reader asking for older turns, and the backfill
-    ///   fetches on its rising edge, which would spend a priced page by itself.
+    /// - The tail walk stops. No walk toward the item replaces it: the `.reading` place is
+    ///   re-applied on every layout pass as the cells near the item are measured. A bounded
+    ///   `scrollToItem` walk was tried and measured: with it disabled, the hosted suite and both
+    ///   simulators' `TranscriptSearchUITests` still passed, so it was removed.
+    /// - `isNearStart` is held false for SwiftUI until the layout is first out of the
+    ///   near-start zone (`masksNearStart`). A reveal near the front is not the reader asking
+    ///   for older turns, and the backfill fetches on its rising edge, which would spend a
+    ///   priced page by itself, or on the reader's first touch.
     /// - The next report is sent whatever it holds, not kept as a baseline, so the
     ///   jump-to-latest control shows. A pane switch also resets SwiftUI's copy of the state.
     ///
@@ -636,8 +642,6 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
       guard data.indexPath(for: ChatItem(anchorKey: key)) != nil else { return }
       offsetBeforeNonPanScroll = nil
       tailWalkBudget = 0
-      revealWalkBudget = revealWalkPasses
-      heightAtLastWalk = -1
       masksNearStart = true
       hasReported = true
       reportedReaderState = nil
@@ -752,9 +756,8 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// moves anything, so it records what the reader was looking at.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
       place = place.applying(.dragBegan(currentAnchor()))
-      // The reader's own scroll: the walk stops, and nearing the front asks for older turns.
-      revealWalkBudget = 0
-      masksNearStart = false
+      // The near-start mask stays until the reader has left the front (`report()`), or a first
+      // touch near it would fetch the page behind.
       report()
     }
 
@@ -785,8 +788,6 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
       if abs(collection.contentOffset.y - before) > 0.5 {
         offsetBeforeNonPanScroll = nil
         place = place.applying(.scrolledWithoutADrag(currentAnchor()))
-        revealWalkBudget = 0
-        masksNearStart = false
         return false
       }
       nonPanScrollPasses += 1
@@ -863,45 +864,10 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
         report()
         return
       }
-      // A pass that walked has already placed the content, and a reconcile from the old
+      // A pass that walked has already placed a following reader, and a reconcile from the old
       // arithmetic would undo it.
-      if !walkTowardTheReveal() && !walkTowardTheTail() { reconcile() }
+      if !walkTowardTheTail() { reconcile() }
       report()
-    }
-
-    /// Makes the layout measure as far as a revealed item before its place is trusted.
-    ///
-    /// The `.reading` offset comes from the item's frame, which is an estimate until the cells
-    /// near it are measured, and on a self-sized list the end clamp can stop the offset short of
-    /// it. `scrollToItem` makes the layout work toward the item. As `walkTowardTheTail()`, each
-    /// pass that finds it unrealised scrolls to it again, the walk retires once it is visible
-    /// on a settled content height, and the budget only guards against a loop with
-    /// `reconcile`. Unanimated, inside `isReconciling`, so it is never taken for the reader's
-    /// scroll and raises no settle.
-    ///
-    /// Returns whether it moved the content, in which case the caller skips the reconcile.
-    private func walkTowardTheReveal() -> Bool {
-      guard revealWalkBudget > 0, case .reading(let key, _) = place else { return false }
-      guard let collection, let data, collection.bounds.height > 0 else { return false }
-      guard !collection.isTracking, !collection.isDragging, !collection.isDecelerating else {
-        return false
-      }
-      guard let target = data.indexPath(for: ChatItem(anchorKey: key)) else {
-        revealWalkBudget = 0
-        return false
-      }
-      let height = collection.contentSize.height
-      let settled = abs(height - heightAtLastWalk) <= 0.5
-      heightAtLastWalk = height
-      if collection.indexPathsForVisibleItems.contains(target) {
-        if settled { revealWalkBudget = 0 }
-        return false
-      }
-      revealWalkBudget -= 1
-      isReconciling = true
-      collection.scrollToItem(at: target, at: .top, animated: false)
-      isReconciling = false
-      return true
     }
 
     /// Makes the layout measure as far as the end before the resting offset is trusted.
@@ -1042,6 +1008,16 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// a changed value.
     private func report() {
       guard let collection else { return }
+      let isNearStart = ChatBackfill.isNearStart(
+        distanceFromStart: ChatBackfill.distanceFromStart(
+          contentOffsetY: Double(collection.contentOffset.y)),
+        containerHeight: Double(collection.bounds.height)
+      )
+      // The mask lifts only once the reader is out of the zone. Lifting it on the reader's first
+      // touch would make that touch a rising edge into `isNearStart`, and the backfill would
+      // fetch a priced page whichever way the finger moved. Coming back to the front after
+      // leaving it is the reader asking for older turns.
+      if masksNearStart && !isNearStart { masksNearStart = false }
       let distance = distanceFromEnd(in: collection)
       // Exact: the layout's own answer. A tiny marker view with a visibility threshold was not
       // reliable on a device.
@@ -1054,12 +1030,7 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
           isEndMarkerVisible: isTailVisible,
           tolerance: ChatEndProximity.jumpTolerance
         ),
-        isNearStart: !masksNearStart
-          && ChatBackfill.isNearStart(
-            distanceFromStart: ChatBackfill.distanceFromStart(
-              contentOffsetY: Double(collection.contentOffset.y)),
-            containerHeight: Double(collection.bounds.height)
-          )
+        isNearStart: !masksNearStart && isNearStart
       )
       if !hasReported {
         hasReported = true

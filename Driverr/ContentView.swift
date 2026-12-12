@@ -851,7 +851,9 @@ struct ContentView: View {
   /// See `TerminalPresenter.openSearchResult(_:)`.
   private func openSearchResult(_ hit: TranscriptSearchHit) {
     openedSearchHit = hit
-    terminalPresenter.openSearchResult(hit)
+    var query: TranscriptSearchQuery?
+    if case .done(let searched, _) = transcriptSearch.phase { query = searched }
+    terminalPresenter.openSearchResult(hit, query: query)
   }
 
   /// The result the detail column is showing, which the iPad sidebar marks. `nil` on the phone,

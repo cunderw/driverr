@@ -74,9 +74,9 @@ struct TranscriptSearchResultsView: View {
   }
 
   /// The open result's fill: a neutral system fill rather than the accent, because the rows'
-  /// text is drawn in the label colours and keeps them.
-  private var openRowFill: Color {
-    Color(uiColor: .systemFill)
+  /// text is drawn in the label colours and keeps them. Rounded, as a sidebar selection is.
+  private var openRowFill: some View {
+    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(uiColor: .systemFill))
   }
 }
 

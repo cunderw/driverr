@@ -346,7 +346,8 @@ extension TerminalPresenter {
   /// has gone since the search. `show(.chat)` first, because it switches only a pane not
   /// already on chat. Then `remember`, because `show` records nothing for a pane that was
   /// already on chat, and Reply records chat under either setting.
-  func openSearchResult(_ hit: TranscriptSearchHit) {
+  /// `query` is drawn in bold in the revealed turn.
+  func openSearchResult(_ hit: TranscriptSearchHit, query: TranscriptSearchQuery? = nil) {
     present(hostID: hit.hostID, paneID: hit.paneID)
     guard let scene = request?.scene, scene.host.id == hit.hostID,
       scene.current == .pane(id: hit.paneID), scene.hasChatSurface(for: scene.current)
@@ -361,6 +362,7 @@ extension TerminalPresenter {
     transcripts.model(for: pane).reveal(
       PaneTranscriptModel.RevealTarget(
         recordID: hit.match.recordID, filePath: hit.filePath,
-        speechRecordsAfter: hit.match.speechRecordsAfter, recordedAt: hit.match.timestamp))
+        speechRecordsAfter: hit.match.speechRecordsAfter, recordedAt: hit.match.timestamp,
+        query: query))
   }
 }

@@ -208,6 +208,20 @@ struct TranscriptSearchCommandTests {
     #expect(try await Self.search("zebrafish", in: [file]).matches.isEmpty)
   }
 
+  @Test("a compacted summary finds nothing and is not counted")
+  func aCompactedSummaryIsNeverSearched() async throws {
+    let scratch = Scratch()
+    defer { scratch.remove() }
+    let summary = Self.human(
+      "This session continues: the zebrafish tank was cleaned.", uuid: "u-1",
+      extra: #""isCompactSummary":true,"#)
+    let after = Self.assistant("zebrafish fed", uuid: "a-1")
+    let file = try scratch.file("a.jsonl", [Self.human("check the zebrafish", uuid: "u-0"), summary, after])
+    let matches = try await Self.search("zebrafish", in: [file]).matches
+    #expect(matches.map(\.recordID) == ["u-0", "a-1"])
+    #expect(matches.first?.speechRecordsAfter == 1, "the summary is not speech")
+  }
+
   @Test("a person's words and the agent's words are found, with the records after each")
   func claudeSpeechIsFound() async throws {
     let scratch = Scratch()
@@ -404,6 +418,7 @@ struct TranscriptSearchCommandTests {
       Self.toolResult("connection pool: 3 hits", uuid: "u-3"),
       Self.assistant("The connection pool is async now.", uuid: "a-2"),
       Self.human("connection pool meta", uuid: "u-4", extra: #""isMeta":true,"#),
+      Self.human("connection pool summary", uuid: "u-7", extra: #""isCompactSummary":true,"#),
       Self.assistant("connection pool aside", uuid: "a-3", extra: #""isSidechain":true,"#),
       Self.human(#"run "make" in C:\dev\pool, pass --force-pool here"#, uuid: "u-5"),
       Self.human(side + "zebrafish" + side, uuid: "u-6"),

@@ -258,4 +258,23 @@ struct TranscriptSearchTests {
         page: Self.page([Self.turn("y", at: 50), Self.turn("z", at: 600)]), asked: 20,
         previousTurnCount: nil, recordID: "a", recordedAt: Date(timeIntervalSince1970: 100)) == .notATurn)
   }
+
+  @Test("a record that made no turn sits before the turn written next")
+  func aRecordWithNoTurnOpensAtTheTurnAfterIt() {
+    let turns = [Self.turn("y", at: 50), Self.turn("z", at: 600), Self.turn("w", at: 900)]
+    #expect(TranscriptReach.turn(at: Date(timeIntervalSince1970: 100), in: turns) == "z")
+    #expect(TranscriptReach.turn(at: Date(timeIntervalSince1970: 600), in: turns) == "z")
+    #expect(TranscriptReach.turn(at: Date(timeIntervalSince1970: 1000), in: turns) == nil)
+  }
+
+  @Test("the revealed turn shows every occurrence of the query in bold, as searched")
+  func theQueryIsBoldInTheTurn() throws {
+    let query = try #require(TranscriptSearchQuery("the  GUARD"))
+    let text = AttributedString("The guard moved; the Guard held. guarded")
+    let bold = query.emphasized(text).runs
+      .filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+      .map { String(query.emphasized(text)[$0.range].characters) }
+    #expect(bold == ["The guard", "the Guard"])
+    #expect(query.emphasized(AttributedString("nothing here")) == AttributedString("nothing here"))
+  }
 }

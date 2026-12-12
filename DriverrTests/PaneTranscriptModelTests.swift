@@ -1639,11 +1639,18 @@ struct PaneTranscriptModelTests {
   private let sessionFile = "/Users/x/.claude/projects/-Users-x-Dev-driverr/a1b2.jsonl"
 
   private func target(
-    _ recordID: String, after: Int, in file: String? = nil
+    _ recordID: String, after: Int, in file: String? = nil, at recordedAt: Date? = nil,
+    query: TranscriptSearchQuery? = nil
   ) -> PaneTranscriptModel.RevealTarget {
     PaneTranscriptModel.RevealTarget(
       recordID: recordID, filePath: file ?? sessionFile, speechRecordsAfter: after,
-      recordedAt: nil)
+      recordedAt: recordedAt, query: query)
+  }
+
+  /// `record` written at `seconds` past a fixed minute, as Claude Code stamps it.
+  private func stamped(_ record: String, at seconds: Int) -> String {
+    "{\"timestamp\":\"2026-12-01T10:00:\(String(format: "%02d", seconds)).000Z\","
+      + record.dropFirst()
   }
 
   /// Every page read the runner was sent. A read is the one command with a byte tail.
@@ -1669,9 +1676,11 @@ struct PaneTranscriptModelTests {
     #expect(model.source?.file.path == sessionFile)
     let readsBefore = reads.value
 
-    model.reveal(target("r50", after: 49))
+    let query = try #require(TranscriptSearchQuery("turn 50"))
+    model.reveal(target("r50", after: 49, query: query))
     let request = try #require(model.revealRequest)
     #expect(request.place == .turn("r50"))
+    #expect(model.matchEmphasis == ChatMatchEmphasis(turnID: "r50", query: query))
     await settled(model)
     #expect(reads.value == readsBefore, "the page on screen held the turn")
 
@@ -1741,15 +1750,51 @@ struct PaneTranscriptModelTests {
     #expect(model.turnsWanted == TranscriptReader.defaultTurns)
   }
 
-  /// A compacted summary or injected text is searched as a person's words and drawn as
-  /// nothing. The whole file is read, so a wider page cannot find it either.
-  @Test("a match whose record made no turn opens at the end, with no note")
-  func aRecordWithNoTurnOpensAtTheEnd() async throws {
+  /// A client envelope or an interrupt marker is searched as a person's words and drawn as
+  /// nothing. The whole file is read, so a wider page cannot find it either. The turn written
+  /// next is where it sat; with no timestamp, the chat opens at the end.
+  @Test("a match whose record made no turn opens at the turn written after it")
+  func aRecordWithNoTurnOpensAtTheTurnAfterIt() async throws {
+    let records = numberedRecords(10).enumerated().map { stamped($1, at: $0 * 2) }
     let model = PaneTranscriptModel(
-      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(numberedRecords(10))))
-    model.reveal(target("summary-1", after: 4))
+      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(records)))
+    model.reveal(
+      target("envelope-1", after: 6, at: ISO8601DateFormatter().date(from: "2026-12-01T10:00:07Z")))
     await settled(model)
     #expect(model.transcript?.window.reachesStartOfFile == true)
+    #expect(model.revealRequest?.place == .turn("r4"))
+    #expect(!model.isMatchFurtherBack)
+
+    model.reveal(target("envelope-2", after: 6))
+    await settled(model)
+    #expect(model.revealRequest == nil, "no timestamp, so the end")
+  }
+
+  /// The phone: a result tapped, then Back before the reach landed. The page lands, but the
+  /// next open of the pane starts at the end, and its pane switches jump as usual.
+  @Test("a reveal the reader left before it landed opens nothing later")
+  func aRevealLeftBeforeItLandedIsDropped() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(numberedRecords(100))))
+    model.reveal(target("r10", after: 5))
+    model.abandonReveal()
+    await settled(model)
+    #expect(model.transcript?.turns.contains { $0.id == "r10" } == true)
+    #expect(model.revealRequest == nil)
+    #expect(!model.isMatchFurtherBack)
+  }
+
+  @Test("a reveal published and never shown is dropped when the reader leaves")
+  func aRevealNeverShownIsDropped() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: host(fileSize: 300_000_000)))
+    model.loadIfNeeded()
+    await settled(model)
+    model.reveal(target("gone-1", after: 40))
+    await settled(model)
+    #expect(model.revealRequest != nil)
+    #expect(model.isMatchFurtherBack)
+    model.abandonReveal()
     #expect(model.revealRequest == nil)
     #expect(!model.isMatchFurtherBack)
   }

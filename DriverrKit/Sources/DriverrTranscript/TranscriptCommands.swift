@@ -747,10 +747,11 @@ enum TranscriptCommands {
   ///
   /// **Only speech records count**, and only text inside them:
   ///
-  /// - Claude `user` records with no `toolUseResult`, no `tool_use_id`, no `isMeta:true` and
-  ///   no `isSidechain:true`. Their text is `message.content` when it is a string, and every
-  ///   `text` value. With tool results kept out, a `user` record holds no other strings
-  ///   under those keys.
+  /// - Claude `user` records with no `toolUseResult`, no `tool_use_id`, no `isMeta:true`, no
+  ///   `isSidechain:true` and no `isCompactSummary:true`. Their text is `message.content` when
+  ///   it is a string, and every `text` value. With tool results kept out, a `user` record
+  ///   holds no other strings under those keys. A compacted summary restates the turns before
+  ///   it and draws no turn of its own, so a match in it would open nowhere.
   /// - Claude `assistant` records with no `isMeta:true` and no `isSidechain:true`. Their text
   ///   is every `{"type":"text","text":…}` block, the order every real record writes. Never
   ///   `tool_use` input, whose own keys can be called `text`, and never `thinking`.
@@ -829,7 +830,7 @@ enum TranscriptCommands {
         sp = 1
         l = tolower($0)
         if (index(l, q)) f = look($0, l, "\"text\":\"")
-      } else if (/"uuid":"/ && /"type":"user"/ && !/"toolUseResult":/ && !/"tool_use_id":/ && !/"isMeta":true/ && !/"isSidechain":true/) {
+      } else if (/"uuid":"/ && /"type":"user"/ && !/"toolUseResult":/ && !/"tool_use_id":/ && !/"isMeta":true/ && !/"isSidechain":true/ && !/"isCompactSummary":true/) {
         sp = 1
         l = tolower($0)
         if (index(l, q)) {
