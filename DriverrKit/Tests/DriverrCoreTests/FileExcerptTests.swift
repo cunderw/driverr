@@ -260,6 +260,22 @@ struct FileExcerptTests {
     #expect(cut.editedLines(for: Self.edit(old: "x", new: "wait_for_slot()")) == nil)
   }
 
+  @Test("a line a link names is focused, its range cut to the file's end")
+  func lineFocus() {
+    #expect(Self.pool.focus(forLines: 3...3) == 3...3)
+    #expect(Self.pool.focus(forLines: 2...4) == 2...4)
+    #expect(Self.pool.focus(forLines: 5...40) == 5...6)
+    #expect(Self.pool.focus(forLines: 6...6) == 6...6)
+  }
+
+  @Test("a line past the end, or past the part a cut file shows, focuses nothing")
+  func linePastTheEnd() {
+    #expect(Self.pool.focus(forLines: 7...7) == nil)
+    #expect(Self.pool.focus(forLines: 70...80) == nil)
+    let empty = FileExcerpt(path: "/e", lines: [], size: 0, isBinary: false)
+    #expect(empty.focus(forLines: 1...1) == nil)
+  }
+
   // MARK: Words
 
   @Test("a cut file says how much of it is shown")
@@ -283,6 +299,21 @@ struct FileExcerptTests {
         == "Showing the first 262 KB of 1.3 MB. The edited lines are not in that part.")
     let binary = FileExcerpt(path: "/a", lines: [], size: 1_300_000, isBinary: true)
     #expect(FileViewerCopy.notice(for: binary, edit: lost) == nil)
+  }
+
+  @Test("the notice says when a link's line is past the end, or past the part shown")
+  func lineNotices() {
+    #expect(FileViewerCopy.notice(for: Self.pool, edit: nil, lines: 3...3) == nil)
+    #expect(FileViewerCopy.notice(for: Self.pool, edit: nil, lines: 5...40) == nil)
+    #expect(
+      FileViewerCopy.notice(for: Self.pool, edit: nil, lines: 70...80) == "Line 70 is past the end of the file.")
+    let cut = FileExcerpt(path: "/a", lines: Self.pool.lines, size: 1_300_000, isBinary: false)
+    #expect(FileViewerCopy.notice(for: cut, edit: nil, lines: 3...3) == "Showing the first 262 KB of 1.3 MB.")
+    #expect(
+      FileViewerCopy.notice(for: cut, edit: nil, lines: 70...70)
+        == "Showing the first 262 KB of 1.3 MB. Line 70 is past the part shown.")
+    let binary = FileExcerpt(path: "/a", lines: [], size: 10, isBinary: true)
+    #expect(FileViewerCopy.notice(for: binary, edit: nil, lines: 70...70) == nil)
   }
 
   @Test("a line speaks its number and its text, and a blank line says so")

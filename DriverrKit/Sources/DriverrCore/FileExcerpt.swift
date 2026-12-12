@@ -204,6 +204,9 @@ public struct FileExcerpt: Hashable, Sendable {
     return locate(FileEdit.fileLines(first.new)) ?? locate(FileEdit.fileLines(first.old))
   }
 
+  /// STUB for the red-first run.
+  public func focus(forLines wanted: ClosedRange<Int>) -> ClosedRange<Int>? { nil }
+
   private func locate(_ needle: [String]) -> ClosedRange<Int>? {
     // An empty text (a deletion's `new`) matches anywhere, which says nothing.
     guard !needle.isEmpty, needle.contains(where: { !$0.isEmpty }), needle.count <= lines.count
@@ -295,7 +298,9 @@ public enum FileViewerCopy {
 
   /// The notice over the lines, or `nil` for none: the cut, and an edit that was asked for
   /// and not found. A `Write` has no place to find, so it adds nothing.
-  public static func notice(for excerpt: FileExcerpt, edit: FileEdit?) -> String? {
+  public static func notice(
+    for excerpt: FileExcerpt, edit: FileEdit?, lines: ClosedRange<Int>? = nil
+  ) -> String? {
     guard !excerpt.isBinary else { return nil }
     let notFound: Bool
     if let edit, case .replacements = edit.change {
@@ -310,6 +315,9 @@ public enum FileViewerCopy {
     case (false, false): return nil
     }
   }
+
+  /// STUB for the red-first run.
+  public static func openLink(_ link: FileLink) -> String { "" }
 
   /// A line's spoken label: its number and its text.
   public static func lineLabel(_ number: Int, _ text: String) -> String {

@@ -29,6 +29,8 @@ public struct TranscriptTurnRender: Hashable, Sendable {
   /// Every inline string in `blocks` (paragraphs, heading titles, list items), keyed by the
   /// raw text the view asks with. Code and diff blocks are verbatim and not included.
   public let inlines: [String: Inline]
+  /// STUB for the red-first run.
+  public var fileLinks: [FileLink] { [] }
 
   public init(text: String, blocks: [TranscriptMarkdown.Block]) {
     self.text = text
