@@ -327,16 +327,22 @@ public enum FileViewerCopy {
     }
   }
 
-  /// STUB for the red-first run.
-  public static func openLink(_ link: FileLink, among links: [FileLink]) -> String { openLink(link) }
-
   /// The spoken action on a turn for one file its words link to: `Open pool.rs, line 70`.
-  public static func openLink(_ link: FileLink) -> String {
-    let name = link.path.split(separator: "/").last.map(String.init) ?? link.path
+  /// The file is named by its path when another of `links` is a different file with the same
+  /// name: `Open src/pool.rs` and `Open lib/pool.rs`.
+  public static func openLink(_ link: FileLink, among links: [FileLink] = []) -> String {
+    let path = link.normalizedPath
+    let shortName = fileName(path)
+    let collides = links.contains { $0.normalizedPath != path && fileName($0.normalizedPath) == shortName }
+    let name = collides ? path : shortName
     guard let lines = link.lines else { return "Open \(name)" }
     return lines.count == 1
       ? "Open \(name), line \(lines.lowerBound)"
       : "Open \(name), lines \(lines.lowerBound) to \(lines.upperBound)"
+  }
+
+  private static func fileName(_ path: String) -> String {
+    path.split(separator: "/").last.map(String.init) ?? path
   }
 
   /// A line's spoken label: its number and its text.

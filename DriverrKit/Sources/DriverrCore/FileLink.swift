@@ -83,19 +83,27 @@ public struct FileLink: Hashable, Sendable {
 
   /// The link an inline-code span is, or `nil` when the span is not shaped like a path.
   ///
-  /// - The span is trimmed, then loses trailing `.` `,` `;` `:` `!` `?` `)`, repeatedly.
+  /// - The span is trimmed, then loses trailing `.` `,` `;` `:` `!` `?` `)`, repeatedly, and a
+  ///   leading `(` when a `)` went. A path whose parentheses do not pair is not a path, so
+  ///   `foo/bar.baz()` is out and `app/(auth)/page.tsx` is in.
   /// - A suffix `:N`, `:N:C` (the column is dropped) or `:N-M` gives the lines. `:0` opens at
   ///   the top. Any other colon means the span is not a path.
   /// - Never a path: whitespace, a URL or `scheme:`, a leading `-` or `@`, a shell or glob
   ///   character, `#`, a trailing `/` (a folder), `/` or `~` alone, `~user`.
-  /// - Absolute and `~/…` paths need nothing more: `/usr/bin/env`, `~/.zshrc`.
+  /// - A `~/…` path needs nothing more: `~/.zshrc`. An absolute path needs a second `/` or an
+  ///   extension, so a slash command (`/help`) is not a link. A route (`/api/users`) still is.
   /// - A relative path needs a `/` and a last part that is a dotfile or ends in an extension
   ///   that starts with a letter. That keeps out member names (`model.load`), versions
   ///   (`v1.2`) and branches (`origin/main`). A bare `README.md` is not a link.
   public static func detect(inCode code: String) -> FileLink? {
     var text = Substring(code.trimmingCharacters(in: .whitespacesAndNewlines))
-    while let last = text.last, ".,;:!?)".contains(last) { text.removeLast() }
-    guard !text.isEmpty,
+    var closed = 0
+    while let last = text.last, ".,;:!?)".contains(last) {
+      if last == ")" { closed += 1 }
+      text.removeLast()
+    }
+    if closed > 0, text.hasPrefix("(") { text.removeFirst() }
+    guard !text.isEmpty, parenthesesPair(text),
       !text.contains(where: { $0.isWhitespace || forbidden.contains($0) }),
       !text.hasPrefix("-"), !text.hasPrefix("@")
     else { return nil }
@@ -106,6 +114,17 @@ public struct FileLink: Hashable, Sendable {
   }
 
   private static let forbidden = Set("*?[]{}<>|;$`\"'\\#")
+
+  /// Whether every `(` in `text` closes, in order.
+  private static func parenthesesPair(_ text: Substring) -> Bool {
+    var depth = 0
+    for character in text {
+      if character == "(" { depth += 1 }
+      if character == ")" { depth -= 1 }
+      if depth < 0 { return false }
+    }
+    return depth == 0
+  }
 
   /// `text` less a trailing `:N`, `:N:C` or `:N-M`, and the lines it named. The path is `nil`
   /// when a suffix is malformed.
@@ -135,7 +154,10 @@ public struct FileLink: Hashable, Sendable {
 
   private static func isPathShaped(_ path: Substring) -> Bool {
     guard !path.hasSuffix("/"), path != "/", path != "~" else { return false }
-    if path.hasPrefix("/") || path.hasPrefix("~/") { return true }
+    if path.hasPrefix("~/") { return true }
+    if path.hasPrefix("/") {
+      return path.dropFirst().contains("/") || hasExtension(path.split(separator: "/").last ?? "")
+    }
     // A scheme (`file:`) has already failed on its colon, and `~user` fails here.
     guard !path.hasPrefix("~"), path.contains("/"), let name = path.split(separator: "/").last
     else { return false }
@@ -143,6 +165,11 @@ public struct FileLink: Hashable, Sendable {
       // A dotfile, not `.` or `..`.
       return name.dropFirst().contains { $0 != "." }
     }
+    return hasExtension(name)
+  }
+
+  /// Whether a file name ends in an extension that starts with a letter: `pool.rs`, not `v1.2`.
+  private static func hasExtension(_ name: Substring) -> Bool {
     guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
     return name[name.index(after: dot)...].first?.isLetter == true
   }
@@ -150,7 +177,8 @@ public struct FileLink: Hashable, Sendable {
   // MARK: Reading a markdown link
 
   /// The link a markdown link's target is when it names a path on the host: no scheme, no
-  /// host, a path. A `#L70` or `#L70-L80` fragment gives the lines; any other fragment opens
+  /// host, a path. A `#L70` or `#L70-L80` fragment gives the lines. Without one, a `:70`,
+  /// `:70:5` or `:70-80` suffix on the path does, as in a code span. Any other fragment opens
   /// at the top.
   public static func fromMarkdownTarget(_ url: URL) -> FileLink? {
     guard url.scheme == nil,
@@ -159,7 +187,19 @@ public struct FileLink: Hashable, Sendable {
     else { return nil }
     let path = components.path
     guard !path.isEmpty, !path.hasPrefix("//") else { return nil }
-    return FileLink(path: path, lines: components.fragment.flatMap(lines(fromFragment:)))
+    if let lines = components.fragment.flatMap(lines(fromFragment:)) {
+      return FileLink(path: path, lines: lines)
+    }
+    let (stripped, lines) = splitLineSuffix(Substring(path))
+    guard let stripped, !stripped.isEmpty else { return FileLink(path: path) }
+    return FileLink(path: String(stripped), lines: lines)
+  }
+
+  /// The path with each leading `./` dropped, so `./src/a.rs` and `src/a.rs` are one file.
+  public var normalizedPath: String {
+    var path = Substring(self.path)
+    while path.hasPrefix("./") { path = path.dropFirst(2) }
+    return String(path)
   }
 
   /// `L70` or `L70-L80`, as GitHub writes a line anchor.

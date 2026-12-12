@@ -846,7 +846,7 @@ private struct FileLinkActions: ViewModifier {
   func body(content: Content) -> some View {
     content.accessibilityActions {
       ForEach(links.filter { open($0) != nil }, id: \.self) { link in
-        Button(FileViewerCopy.openLink(link)) { open(link)?() }
+        Button(FileViewerCopy.openLink(link, among: links)) { open(link)?() }
       }
     }
   }
