@@ -160,6 +160,74 @@ struct BlockedPaneActivityAnswerTests {
         existing: standing, desired: escalated(prompt: prompt), now: now))
   }
 
+  // MARK: - A pass that read no prompts
+
+  private func witnessed(_ id: String, terminal: String) -> Pane {
+    Pane(
+      id: id, tabID: "t1", workspaceID: "w1", title: "needs a decision",
+      agent: Agent(name: "Claude", status: .blocked), terminalID: terminal)
+  }
+
+  private func updated(_ actions: [LiveActivityAction])
+    -> BlockedPaneActivityAttributes.ContentState?
+  {
+    for action in actions { if case .update(_, let state) = action { return state } }
+    return nil
+  }
+
+  /// The card a pass with `promptCards` writes over a standing card with `prompt` on
+  /// `w1:p2`, or the standing state when the pass writes nothing.
+  private func pass(
+    over prompt: PermissionPromptCard?, seeing pane: Pane,
+    promptCards: [String: PermissionPromptCard]?, hostID: UUID? = nil
+  ) -> BlockedPaneActivityAttributes.ContentState {
+    let standing = escalated(prompt: prompt)
+    let seen = HostActivityObservation(
+      hostID: hostID ?? self.hostID, hostName: "workbox", isConnected: true,
+      blockedPanes: [pane], counts: AgentStatusCounts(blocked: 1), observedAt: now,
+      promptCards: promptCards)
+    let actions = BlockedPaneActivityPlan.reconcile(
+      observations: [seen], scope: .oneHost(hostID ?? self.hostID),
+      existing: [ExistingLiveActivity(activityID: hostID ?? self.hostID, state: standing)],
+      preferences: LiveActivityPreferences(), canRequest: false, now: now)
+    return updated(actions) ?? standing
+  }
+
+  /// A background watch reads the tree and no prompt. Without the carry, each of its passes
+  /// would take the buttons off and the next foreground pass would put them back.
+  @Test("a pass that read no prompts keeps the card's prompt for the same pane")
+  func aPassThatReadNoneKeepsThePrompt() {
+    let state = pass(
+      over: prompt, seeing: witnessed("w1:p2", terminal: "term-7"), promptCards: nil)
+    #expect(state.blocked?.prompt == prompt)
+  }
+
+  /// herdr reuses positional pane ids, so the same id on another witness is another
+  /// conversation.
+  @Test("the carry stops when the pane's witness changed")
+  func theCarryChecksTheWitness() {
+    let state = pass(
+      over: prompt, seeing: witnessed("w1:p2", terminal: "term-8"), promptCards: nil)
+    #expect(state.blocked?.paneID == "w1:p2")
+    #expect(state.blocked?.prompt == nil)
+  }
+
+  @Test("the carry stops when the card names another pane")
+  func theCarryChecksThePane() {
+    let state = pass(
+      over: prompt, seeing: witnessed("w1:p3", terminal: "term-7"), promptCards: nil)
+    #expect(state.blocked?.paneID == "w1:p3")
+    #expect(state.blocked?.prompt == nil)
+  }
+
+  /// A pass that read the prompts says what it found, and finding none takes the buttons off.
+  @Test("a pass that read the prompts and found none clears the card's prompt")
+  func aPassThatReadNoneFoundClears() {
+    let state = pass(
+      over: prompt, seeing: witnessed("w1:p2", terminal: "term-7"), promptCards: [:])
+    #expect(state.blocked?.prompt == nil)
+  }
+
   // MARK: - The intent's parameters
 
   @Test("an intent's strings name one answer to one card")

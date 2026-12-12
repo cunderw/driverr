@@ -42,7 +42,7 @@ public struct HostActivityObservation: Equatable, Sendable {
   /// The permission prompt each blocked pane waits on, by pane id, for the panes whose read
   /// has landed and found one. The card copies the entry of the pane it names. See
   /// `BlockedPaneSummary.prompt`.
-  public let promptCards: [String: PermissionPromptCard]
+  public let promptCards: [String: PermissionPromptCard]?
 
   /// A pane's workspace and tab labels, kept apart; see `NeedsYouSnapshot.BlockedPane`.
   public struct PaneLabels: Equatable, Sendable {
@@ -78,7 +78,7 @@ public struct HostActivityObservation: Equatable, Sendable {
     machineCoreIDs: Set<String> = [],
     blockedPaneLabels: [String: PaneLabels] = [:],
     hasReadTree: Bool = false,
-    promptCards: [String: PermissionPromptCard] = [:]
+    promptCards: [String: PermissionPromptCard]? = nil
   ) {
     self.promptCards = promptCards
     self.hostID = hostID
@@ -346,7 +346,7 @@ public enum BlockedPaneActivityPlan {
         candidates[seen.hostID] = BlockedPaneActivityAttributes.BlockedPaneSummary(
           hostID: seen.hostID, hostName: seen.hostName, paneID: first.id,
           paneTitle: first.title, agentName: first.agent?.name,
-          prompt: seen.promptCards[first.id])
+          prompt: seen.promptCards?[first.id])
       } else {
         candidates[seen.hostID] = nil
       }
