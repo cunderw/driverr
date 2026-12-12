@@ -327,6 +327,9 @@ public enum FileViewerCopy {
     }
   }
 
+  /// STUB for the red-first run.
+  public static func openLink(_ link: FileLink, among links: [FileLink]) -> String { openLink(link) }
+
   /// The spoken action on a turn for one file its words link to: `Open pool.rs, line 70`.
   public static func openLink(_ link: FileLink) -> String {
     let name = link.path.split(separator: "/").last.map(String.init) ?? link.path

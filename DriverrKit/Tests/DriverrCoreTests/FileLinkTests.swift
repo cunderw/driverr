@@ -56,6 +56,34 @@ struct FileLinkTests {
   }
 
   @Test(
+    "an absolute path needs a second slash or an extension, so a slash command is not a link",
+    arguments: ["/help", "/clear", "/login", "/compact."])
+  func slashCommands(code: String) {
+    #expect(FileLink.detect(inCode: code) == nil)
+  }
+
+  @Test(
+    "an absolute path with a second slash or an extension still links",
+    arguments: ["/usr/bin/env", "/etc/hosts", "/notes.md", "/api/users"])
+  func absoluteStillLinks(code: String) {
+    #expect(FileLink.detect(inCode: code) == FileLink(path: code))
+  }
+
+  @Test(
+    "a path in parentheses loses both, and an unpaired parenthesis is not a path",
+    arguments: [
+      ("(src/pool.rs)", "src/pool.rs" as String?),
+      ("(src/pool.rs:70).", "src/pool.rs"),
+      ("app/(auth)/login/page.tsx", "app/(auth)/login/page.tsx"),
+      ("foo/bar.baz()", nil),
+      ("(src/pool.rs", nil),
+      ("src/pool).rs", nil),
+    ])
+  func parentheses(code: String, path: String?) {
+    #expect(FileLink.detect(inCode: code)?.path == path)
+  }
+
+  @Test(
     "the URL carries the path untouched, and reads back",
     arguments: [
       FileLink(path: "src/pool.rs"),
@@ -100,6 +128,9 @@ struct FileLinkTests {
       // Encoded, as the markdown parser hands it over.
       ("docs/na%C3%AFve%20caf%C3%A9.md", "docs/naïve café.md", nil),
       ("src/pool.rs#intro", "src/pool.rs", nil),
+      ("src/pool.rs:70", "src/pool.rs", 70...70),
+      ("src/pool.rs:70-80", "src/pool.rs", 70...80),
+      ("src/pool.rs:70#L3", "src/pool.rs:70", 3...3),
     ] as [(String, String, ClosedRange<Int>?)])
   func markdownTarget(target: String, path: String, lines: ClosedRange<Int>?) throws {
     let url = try #require(URL(string: target))
@@ -111,6 +142,19 @@ struct FileLinkTests {
     arguments: ["https://example.com/a.md", "mailto:a@b", "#section", "//host/a.md", "driverr://x"])
   func markdownElsewhere(target: String) throws {
     #expect(FileLink.fromMarkdownTarget(try #require(URL(string: target))) == nil)
+  }
+
+  @Test("two links to files with one name are named by their paths")
+  func spokenCollision() {
+    let links = [
+      FileLink(path: "src/pool.rs"), FileLink(path: "lib/pool.rs", lines: 3...3), FileLink(path: "src/a.rs"),
+    ]
+    #expect(FileViewerCopy.openLink(links[0], among: links) == "Open src/pool.rs")
+    #expect(FileViewerCopy.openLink(links[1], among: links) == "Open lib/pool.rs, line 3")
+    #expect(FileViewerCopy.openLink(links[2], among: links) == "Open a.rs")
+    // The same file at two lines keeps its short name.
+    let lines = [FileLink(path: "./src/a.rs", lines: 1...1), FileLink(path: "src/a.rs", lines: 9...9)]
+    #expect(FileViewerCopy.openLink(lines[0], among: lines) == "Open a.rs, line 1")
   }
 
   @Test("the spoken action names the file and its line")
@@ -160,6 +204,13 @@ struct TranscriptMarkdownFileLinkTests {
     let found = Self.links(in: parsed)
     #expect(found.map(\.0) == ["the pool"])
     #expect(found.first.flatMap { FileLink(url: $0.1) } == FileLink(path: "src/pool.rs", lines: 70...80))
+  }
+
+  @Test("a file written with and without ./ is listed once")
+  func renderNormalises() {
+    let text = "`./src/a.rs` and `src/a.rs`, then `././src/a.rs:4` and `src/a.rs:4`."
+    let render = TranscriptTurnRender(text: text, blocks: TranscriptMarkdown.blocks(from: text))
+    #expect(render.fileLinks == [FileLink(path: "./src/a.rs"), FileLink(path: "././src/a.rs", lines: 4...4)])
   }
 
   @Test("a turn's render lists its file links once each, in reading order")
