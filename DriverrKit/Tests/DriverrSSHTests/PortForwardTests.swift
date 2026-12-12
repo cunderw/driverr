@@ -119,13 +119,42 @@ struct PortForwardTests {
       await forwarder.close()
       #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
       try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
-      await #expect(throws: (any Error).self) {
-        _ = try await TCPClient.connect(port: forwarder.localPort)
-      }
+      await expectRefusesNewClients(forwarder, server: server)
       // Twice is harmless.
       await forwarder.close()
     }
     await target.stop()
+  }
+
+  /// Issue #210. A parallel test can own the freed loopback port by the time the check runs,
+  /// so "refuses new clients" has to be read off the forwarder, not off whether a connect to
+  /// that port succeeds. The stand-in listener makes that neighbour certain.
+  @Test("a closed forwarder still reads as closed when something else listens on its old port")
+  func closeIsCheckedOnTheForwarderNotThePort() async throws {
+    let target = try await TCPTarget.start(.echo)
+    try await withForwardingServer { server, transport in
+      let forwarder = try await PortForwarder.open(port: target.port, over: transport)
+      let client = try await TCPClient.connect(port: forwarder.localPort)
+      try await client.write("hold")
+      #expect(try await within(.seconds(5)) { try await client.read(count: 4) } == "hold")
+
+      await forwarder.close()
+      #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
+      try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
+      let neighbour = try await TCPTarget.start(.echo, port: forwarder.localPort)
+      await expectRefusesNewClients(forwarder, server: server)
+      await neighbour.stop()
+    }
+    await target.stop()
+  }
+
+  /// After `close()`, the forwarder takes no new client.
+  private func expectRefusesNewClients(
+    _ forwarder: PortForwarder, server: EmbeddedSSHServer
+  ) async {
+    await #expect(throws: (any Error).self) {
+      _ = try await TCPClient.connect(port: forwarder.localPort)
+    }
   }
 
   @Test("a disconnect ends a live client with a close")
@@ -373,7 +402,8 @@ private final class TCPTarget: Sendable {
     self.channel = channel
   }
 
-  static func start(_ behaviour: Behaviour) async throws -> TCPTarget {
+  /// `port` 0 lets the system pick, as every forward target here does.
+  static func start(_ behaviour: Behaviour, port: Int = 0) async throws -> TCPTarget {
     let channel = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
       .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
       .childChannelInitializer { child in
@@ -381,7 +411,7 @@ private final class TCPTarget: Sendable {
           try child.pipeline.syncOperations.addHandler(TargetHandler(behaviour: behaviour))
         }
       }
-      .bind(host: "127.0.0.1", port: 0).get()
+      .bind(host: "127.0.0.1", port: port).get()
     return TCPTarget(port: channel.localAddress!.port!, channel: channel)
   }
 
