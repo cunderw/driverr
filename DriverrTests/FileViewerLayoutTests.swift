@@ -56,6 +56,24 @@ struct FileViewerLayoutTests {
       model: model, focus: focus, lineCount: excerpt.lines.count, longest: longest, isPad: isPad)
   }
 
+  /// A link to a line in a message opens there, as an edit does.
+  @Test("a linked line is on screen once the file loads", arguments: [false, true])
+  func aLinkedLineIsOnScreen(isPad: Bool) async throws {
+    let fixture = AppEnvironment.fileFixture
+    let model = FileViewerModel(
+      request: FileViewRequest(
+        paneID: "w1:p2", path: Self.edit.filePath, shownPath: "src/pool.rs", edit: nil, lines: 100...100),
+      hostName: "box",
+      runner: { { command in try #require(fixture.answer(command)) } })
+    await model.load()
+    let focus = try #require(model.focus, "The linked line was not focused: \(model.state)")
+    #expect(focus == 100...100)
+    guard case .loaded(let excerpt) = model.state else { return }
+    let longest = excerpt.lines.max { $0.count < $1.count } ?? ""
+    expectOnScreen(
+      model: model, focus: focus, lineCount: excerpt.lines.count, longest: longest, isPad: isPad)
+  }
+
   /// A tab draws to a tab stop, so a line with deep tabs can be the widest while having fewer
   /// characters than a line of spaces. Its end must still scroll into view.
   ///

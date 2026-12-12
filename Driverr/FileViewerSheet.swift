@@ -15,6 +15,8 @@ struct FileViewRequest: Identifiable, Equatable {
   let shownPath: String
   /// The edit whose lines the viewer scrolls to and marks, or `nil` to open at the top.
   let edit: FileEdit?
+  /// The lines a link in a message named, scrolled to and marked when there is no edit.
+  var lines: ClosedRange<Int>? = nil
 }
 
 /// The file viewer's read: loading, then the excerpt or the reason there is none.
@@ -47,6 +49,9 @@ final class FileViewerModel {
     guard case .loaded(let excerpt) = state, let edit = request.edit else { return nil }
     return excerpt.editedLines(for: edit)
   }
+
+  /// STUB for the red-first run.
+  var isLineTarget: Bool { false }
 
   /// The notice over the lines, or `nil`. See `FileViewerCopy.notice(for:edit:)`.
   var notice: String? {

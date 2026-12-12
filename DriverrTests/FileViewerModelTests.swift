@@ -66,6 +66,37 @@ struct FileViewerModelTests {
     #expect(model.notice == FileViewerCopy.editNotFound)
   }
 
+  @Test("a link's line is focused, and a line past the end says so and focuses nothing")
+  func lineTarget() async {
+    func model(_ lines: ClosedRange<Int>) -> FileViewerModel {
+      FileViewerModel(
+        request: FileViewRequest(
+          paneID: "w1:p1", path: "~/app/a.rs", shownPath: "a.rs", edit: nil, lines: lines),
+        hostName: "box", runner: { Self.runner(Sent()) })
+    }
+    let second = model(2...2)
+    await second.load()
+    #expect(second.focus == 2...2)
+    #expect(second.notice == nil)
+    #expect(second.isLineTarget)
+
+    let past = model(70...80)
+    await past.load()
+    #expect(past.focus == nil)
+    #expect(past.notice == "Line 70 is past the end of the file.")
+  }
+
+  @Test("an edit wins over lines, and is spoken as edited")
+  func editWinsOverLines() async {
+    let edit = FileEdit(filePath: "~/app/a.rs", change: .replacements([.init(old: "x", new: "}")]))
+    let model = FileViewerModel(
+      request: FileViewRequest(paneID: "w1:p1", path: "~/app/a.rs", shownPath: "a.rs", edit: edit, lines: 1...1),
+      hostName: "box", runner: { Self.runner(Sent()) })
+    await model.load()
+    #expect(model.focus == 3...3)
+    #expect(!model.isLineTarget)
+  }
+
   @Test("a missing file says so")
   func missing() async {
     let model = FileViewerModel(
