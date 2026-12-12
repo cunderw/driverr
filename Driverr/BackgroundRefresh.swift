@@ -238,7 +238,7 @@ final class BackgroundRefreshRunner {
     var observedCards: [String: PermissionPromptCard]?
     if tree.blockedPanes.count == 1, let pane = tree.blockedPanes.first,
       let landed = await promptCards.card(
-        for: pane, within: promptReadBudget)
+        for: pane, within: max(.zero, readsEnd - now()))
     {
       observedCards = landed.map { [pane.id: $0] } ?? [:]
     }
