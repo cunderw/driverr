@@ -808,6 +808,14 @@ private struct MeasuredTurnBody: View {
 /// both wider than the body face. Measured as plain body text, a paragraph with a long path
 /// in it counted a line short, and its allowance then cut it with "…" and no Show all.
 enum TurnLineMeasure {
+  /// STUB for the red-first run: `font` is ignored.
+  static func lines(of text: AttributedString, width: CGFloat, font: UIFont) -> Int {
+    lines(of: text, width: width)
+  }
+
+  /// STUB for the red-first run.
+  static func headingFont(level: Int) -> UIFont { .preferredFont(forTextStyle: .body) }
+
   static func lines(of text: AttributedString, width: CGFloat) -> Int {
     let body = UIFont.preferredFont(forTextStyle: .body)
     let measured = NSMutableAttributedString()

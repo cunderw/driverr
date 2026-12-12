@@ -52,4 +52,20 @@ struct TurnLineMeasureTests {
       TurnLineMeasure.lines(of: TranscriptMarkdown.inline("**\(words)**"), width: width)
         == Self.lines(words, in: bold, width: width))
   }
+
+  @Test("a heading is measured in its own face and line height")
+  func headingFace() throws {
+    let words = Array(repeating: "Heading words measured", count: 6).joined(separator: " ")
+    let title3 = UIFont.preferredFont(forTextStyle: .title3)
+    let bold = UIFont.systemFont(ofSize: title3.pointSize, weight: .bold)
+    // A width at which the body face would under-count the heading.
+    let width = try #require(
+      stride(from: CGFloat(200), through: 400, by: 1).first {
+        Self.lines(words, in: bold, width: $0) > Self.lines(words, in: Self.body, width: $0)
+      }, "No width wraps the heading onto more lines than the body text")
+    #expect(
+      TurnLineMeasure.lines(
+        of: TranscriptMarkdown.inline(words), width: width, font: TurnLineMeasure.headingFont(level: 1))
+        == Self.lines(words, in: bold, width: width))
+  }
 }
