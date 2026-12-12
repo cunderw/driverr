@@ -36,13 +36,15 @@ struct TurnLineMeasureTests {
 
   @Test("bold is measured bold, and plain prose is unchanged")
   func boldAndPlain() throws {
-    let words = Array(repeating: "Wide wording measured", count: 12).joined(separator: " ")
+    let words = Array(repeating: "Wide wording measured", count: 40).joined(separator: " ")
     let width: CGFloat = 361
+    let bold = UIFont(
+      descriptor: try #require(Self.body.fontDescriptor.withSymbolicTraits(.traitBold)), size: 0)
+    // The fixture must be one the body face would under-count when bold.
+    #expect(Self.lines(words, in: bold, width: width) > Self.lines(words, in: Self.body, width: width))
     #expect(
       TurnLineMeasure.lines(of: TranscriptMarkdown.inline(words), width: width)
         == Self.lines(words, in: Self.body, width: width))
-    let bold = UIFont(
-      descriptor: try #require(Self.body.fontDescriptor.withSymbolicTraits(.traitBold)), size: 0)
     #expect(
       TurnLineMeasure.lines(of: TranscriptMarkdown.inline("**\(words)**"), width: width)
         == Self.lines(words, in: bold, width: width))

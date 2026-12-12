@@ -677,8 +677,8 @@ private struct AgentEventBody: View {
 /// and each block is then measured with one synchronous `NSString.boundingRect`.
 ///
 /// The budget is shared across blocks by `TranscriptMarkdown.allowances(forLineCounts:budget:)`,
-/// tested in `DriverrCore`. Prose is measured in the body font, which can only err slightly
-/// conservative. Code and diffs never wrap, so their line count is exact.
+/// tested in `DriverrCore`. Prose is measured in the body font, each run in the face it draws
+/// in (`TurnLineMeasure`). Code and diffs never wrap, so their line count is exact.
 ///
 /// Before the first layout the estimate is the source line count, which can only
 /// under-count. The turn is bounded from its first frame and can only grow toward the
@@ -803,17 +803,36 @@ private struct MeasuredTurnBody: View {
 }
 
 /// How many lines a turn's inline text wraps to at a width, in the body font.
+///
+/// **Each run in the face it draws in.** Inline code draws monospaced and bold draws bold,
+/// both wider than the body face. Measured as plain body text, a paragraph with a long path
+/// in it counted a line short, and its allowance then cut it with "…" and no Show all.
 enum TurnLineMeasure {
-  /// STUB for the red-first run: the old measurement, the plain string in the body font.
   static func lines(of text: AttributedString, width: CGFloat) -> Int {
-    let font = UIFont.preferredFont(forTextStyle: .body)
-    let measured = (String(text.characters) as NSString).boundingRect(
+    let body = UIFont.preferredFont(forTextStyle: .body)
+    let measured = NSMutableAttributedString()
+    for run in text.runs {
+      measured.append(
+        NSAttributedString(
+          string: String(text[run.range].characters),
+          attributes: [.font: font(for: run.inlinePresentationIntent, body: body)]))
+    }
+    let height = measured.boundingRect(
       with: CGSize(width: width, height: .greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading],
-      attributes: [.font: font],
       context: nil
-    )
-    return max(1, Int((measured.height / font.lineHeight).rounded()))
+    ).height
+    return max(1, Int((height / body.lineHeight).rounded()))
+  }
+
+  private static func font(for intent: InlinePresentationIntent?, body: UIFont) -> UIFont {
+    let intent = intent ?? []
+    let isBold = intent.contains(.stronglyEmphasized)
+    if intent.contains(.code) {
+      return .monospacedSystemFont(ofSize: body.pointSize, weight: isBold ? .bold : .regular)
+    }
+    guard isBold, let bold = body.fontDescriptor.withSymbolicTraits(.traitBold) else { return body }
+    return UIFont(descriptor: bold, size: 0)
   }
 }
 
