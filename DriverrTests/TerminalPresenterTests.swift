@@ -921,7 +921,9 @@ struct TerminalPresenterTests {
 
   /// The foreground path that puts the buttons on the card: a poll tracks the blocked pane,
   /// the read lands, and the registry's next pass carries the card.
-  @Test("a blocked pane's prompt read reaches the Live Activity's pass once it lands")
+  @Test(
+    "a blocked pane's prompt read reaches the Live Activity's pass once it lands",
+    .timeLimit(.minutes(1)))
   func aLandedReadReachesTheLiveActivity() async throws {
     let control = FakeControl()
     let (_, registry, environment) = answering(
