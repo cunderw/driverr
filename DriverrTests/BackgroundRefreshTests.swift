@@ -193,6 +193,67 @@ struct BackgroundRefreshTests {
     #expect(post?.userInfo[NotificationTapRouter.promptWitnessKey] == "toolu_1_0")
   }
 
+  // MARK: - The Live Activity's Approve and Deny
+
+  /// The observation this run handed the card, for `session` reporting `panes`.
+  private func observation(
+    of panes: [Pane], card: PermissionPromptCard?, announced: Set<String> = []
+  ) async throws -> (HostActivityObservation, probed: [String]) {
+    let session = FakeSession(snapshot: tree(panes))
+    session.card = card
+    let driver = RecordingActivityDriver()
+    var environment = environment(
+      hosts: [workbox], center: FakeNotificationCenter(status: .authorized),
+      scheduler: CountingScheduler(),
+      announced: InMemoryAnnouncedPaneStore(seeded: [workbox.id: announced]))
+    environment.blockedPaneActivities = driver
+    let runner = BackgroundRefreshRunner(
+      environment: environment,
+      storedSelection: { self.workbox.id.uuidString },
+      makeSession: { _, _ in session }
+    )
+    await runner.run()
+    let pass = try #require(driver.passes.last)
+    return (try #require(pass.observations.first), session.probed)
+  }
+
+  private let prompt = PermissionPromptCard(paneWitness: "term_w1p1", promptWitness: "toolu_1")
+
+  /// One read, shared with the notification's card.
+  @Test("a lone blocked pane's prompt reaches the card, read once")
+  func theLonePanesPromptReachesTheCard() async throws {
+    let (seen, probed) = try await observation(
+      of: [pane("w1:p1", status: .blocked)], card: prompt)
+    #expect(seen.promptCards == ["w1:p1": prompt])
+    #expect(probed == ["w1:p1"])
+  }
+
+  /// The notifier reads only a pane it is about to announce, and the card needs the prompt of
+  /// a pane announced by an earlier run too.
+  @Test("a pane an earlier run announced is still read for the card")
+  func anAnnouncedPaneIsStillRead() async throws {
+    let (seen, probed) = try await observation(
+      of: [pane("w1:p1", status: .blocked)], card: prompt, announced: ["w1:p1"])
+    #expect(seen.promptCards == ["w1:p1": prompt])
+    #expect(probed == ["w1:p1"])
+  }
+
+  @Test("a lone blocked pane with no permission prompt clears the card's prompt")
+  func noPromptIsSaid() async throws {
+    let (seen, _) = try await observation(of: [pane("w1:p1", status: .blocked)], card: nil)
+    #expect(seen.promptCards == [:])
+  }
+
+  /// Several blocked panes draw no buttons, so the run spends nothing on reads for the card.
+  @Test("several blocked panes are not read for the card")
+  func severalPanesAreNotRead() async throws {
+    let (seen, probed) = try await observation(
+      of: [pane("w1:p1", status: .blocked), pane("w1:p2", status: .blocked)], card: prompt,
+      announced: ["w1:p1", "w1:p2"])
+    #expect(seen.promptCards == nil)
+    #expect(probed.isEmpty)
+  }
+
   /// The hidden tree goes to the notifier too, or a pane its own host already announced would
   /// be announced again under this host's id for it.
   @Test("a machine another host on the card shows is not announced from here")

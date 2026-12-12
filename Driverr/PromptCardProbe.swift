@@ -41,8 +41,7 @@ final class PromptCardProbe {
   /// not in it, so a pane that blocks again is read again.
   func track(blocked: [Pane]) {
     let witnesses = Dictionary(
-      blocked.compactMap { pane in pane.sessionWitness.map { (pane.id, $0) } },
-      uniquingKeysWith: { first, _ in first })
+      blocked.map { ($0.id, Self.witness(of: $0)) }, uniquingKeysWith: { first, _ in first })
     for (id, entry) in entries where witnesses[id] != entry.witness {
       entry.task.cancel()
       entries[id] = nil
@@ -52,8 +51,7 @@ final class PromptCardProbe {
 
   /// The card for `pane`, from the read already taken on its witness or a new one.
   func card(for pane: Pane) async -> PermissionPromptCard? {
-    guard let entry = entry(for: pane) else { return nil }
-    return await entry.task.value
+    await entry(for: pane).task.value
   }
 
   /// What the read for `pane` found, waiting at most `budget` for it: `.some` with the card or
@@ -61,11 +59,11 @@ final class PromptCardProbe {
   /// its own, as `BlockedPaneNotifier` leaves its reads, because nothing under it checks
   /// cancellation.
   func card(for pane: Pane, within budget: Duration) async -> PermissionPromptCard?? {
-    guard let entry = entry(for: pane) else { return .some(nil) }
-    if let result = entry.result { return result }
+    let read = entry(for: pane)
+    if let result = read.result { return result }
     return await withCheckedContinuation { continuation in
       let race = ProbeRace(continuation)
-      Task { @MainActor in race.settle(.some(await entry.task.value)) }
+      Task { @MainActor in race.settle(.some(await read.task.value)) }
       race.deadline = Task { @MainActor in
         try? await Task.sleep(for: budget)
         guard !Task.isCancelled else { return }
@@ -80,10 +78,13 @@ final class PromptCardProbe {
     entries = [:]
   }
 
-  /// The entry for `pane` on its witness, started now when there is none. `nil` for a pane
-  /// with no witness, which can never have a card.
-  private func entry(for pane: Pane) -> Entry? {
-    guard let witness = pane.sessionWitness else { return nil }
+  /// What an entry is keyed on besides the pane id. A pane with no witness is read like any
+  /// other, and the read itself refuses it a card (`PermissionPromptCard.card`).
+  private static func witness(of pane: Pane) -> String { pane.sessionWitness ?? "" }
+
+  /// The entry for `pane` on its witness, started now when there is none.
+  private func entry(for pane: Pane) -> Entry {
+    let witness = Self.witness(of: pane)
     if let entry = entries[pane.id], entry.witness == witness { return entry }
     entries[pane.id]?.task.cancel()
     nextToken += 1

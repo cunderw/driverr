@@ -62,13 +62,7 @@ final class ZZLiveActivityAnswerLookUITests: XCTestCase {
       let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
       expandIsland(springboard)
       shot("\(name)-2-expanded")
-      let sb = XCTAttachment(screenshot: springboard.screenshot())
-      sb.name = "\(name)-3-springboard"
-      sb.lifetime = .keepAlways
-      add(sb)
       dumpSpringboard(springboard, "\(name)-tree")
-      // Held for a simctl capture from outside.
-      sleep(12)
       app.terminate()
     }
     XCUIDevice.shared.appearance = .light
@@ -84,4 +78,35 @@ final class ZZLiveActivityAnswerLookUITests: XCTestCase {
     capture("question", extra: ["-uiTestingMultiQuestionTranscript"])
   }
 
+  /// A real tap on the expanded island's Approve, through SpringBoard.
+  @MainActor
+  func testApproveFromTheIsland() {
+    XCUIDevice.shared.appearance = .dark
+    let app = launch(["-uiTestingPendingTranscript"])
+    XCUIDevice.shared.press(.home)
+    sleep(2)
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    expandIsland(springboard)
+    shot("tap-0-expanded")
+    dumpSpringboard(springboard, "tap-tree")
+    let approve = springboard.buttons["Approve"].firstMatch
+    if approve.waitForExistence(timeout: 5) {
+      approve.tap()
+    } else {
+      XCTFail("No Approve button in SpringBoard's tree")
+    }
+    let front = app.wait(for: .runningForeground, timeout: 15)
+    XCTAssertTrue(front, "the app did not come to the front")
+    sleep(4)
+    shot("tap-1-after")
+    let approved = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS 'Approved'")).firstMatch
+    XCTAssertTrue(approved.waitForExistence(timeout: 15), "no Approved in the app")
+    shot("tap-2-approved")
+    let tree = XCTAttachment(string: app.debugDescription)
+    tree.name = "tap-app-tree"
+    tree.lifetime = .keepAlways
+    add(tree)
+    XCUIDevice.shared.appearance = .light
+  }
 }
