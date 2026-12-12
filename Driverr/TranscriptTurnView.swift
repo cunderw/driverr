@@ -776,9 +776,9 @@ private struct MeasuredTurnBody: View {
       // Both measure the resolved text from `render`, not the source, whose markup
       // characters would over-count lines and cut the turn early.
       case .paragraph(let raw):
-        wrappedLines(of: render.plain(raw))
+        wrappedLines(of: render.inline(raw))
       case .heading(let title, _):
-        wrappedLines(of: render.plain(title))
+        wrappedLines(of: render.inline(title))
       case .list(let items, _):
         // One line per item, not measured: the marker column makes items narrower than the
         // turn, and measuring at the turn's width would be wrong.
@@ -794,11 +794,20 @@ private struct MeasuredTurnBody: View {
 
   /// The rendered line count of `text` at the measured width, or its source line count
   /// before the first layout has reported one.
-  private func wrappedLines(of text: String) -> Int {
-    let sourceLines = text.split(separator: "\n", omittingEmptySubsequences: false).count
-    guard width > 0 else { return max(1, sourceLines) }
+  private func wrappedLines(of text: AttributedString) -> Int {
+    guard width > 0 else {
+      return max(1, text.characters.split(separator: "\n", omittingEmptySubsequences: false).count)
+    }
+    return TurnLineMeasure.lines(of: text, width: width)
+  }
+}
+
+/// How many lines a turn's inline text wraps to at a width, in the body font.
+enum TurnLineMeasure {
+  /// STUB for the red-first run: the old measurement, the plain string in the body font.
+  static func lines(of text: AttributedString, width: CGFloat) -> Int {
     let font = UIFont.preferredFont(forTextStyle: .body)
-    let measured = (text as NSString).boundingRect(
+    let measured = (String(text.characters) as NSString).boundingRect(
       with: CGSize(width: width, height: .greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading],
       attributes: [.font: font],
