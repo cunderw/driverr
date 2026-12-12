@@ -200,7 +200,10 @@ final class TranscriptSearchModel {
         }
       }
     }
-    // A reader whose resolve failed is not searched; its row says why.
+    // A reader whose resolve failed is not searched; its row says why. That drops every pane
+    // on it, even one whose open chat knew its file: a resolve throws on a channel failure,
+    // and the search would fail on the same channel. Those panes are not counted in the
+    // footer, because the failure row already covers them.
     groups.removeAll { failures[$0.machine] != nil }
 
     let outcomes: [GroupOutcome] = await withTaskGroup(of: (Int, GroupOutcome).self) { group in
