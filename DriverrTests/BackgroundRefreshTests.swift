@@ -294,7 +294,8 @@ struct BackgroundRefreshTests {
     await runner.run()
     session.releaseReads()
 
-    #expect(session.probed == ["w1:p1"])
+    // No time was left, so no read started.
+    #expect(session.probed.isEmpty)
     #expect(try #require(driver.passes.last?.observations.first).promptCards == nil)
   }
 
