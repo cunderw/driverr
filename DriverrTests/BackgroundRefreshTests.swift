@@ -98,9 +98,20 @@ private final class FakeSession: BackgroundRefreshSession {
   var card: PermissionPromptCard?
   private(set) var probed: [String] = []
 
+  /// Whether a read waits for `releaseReads()`, as a read on a slow link does.
+  var holdsReads = false
+  private var heldReads: [CheckedContinuation<Void, Never>] = []
+
   func permissionPromptCard(for pane: Pane) async -> PermissionPromptCard? {
     probed.append(pane.id)
+    if holdsReads { await withCheckedContinuation { heldReads.append($0) } }
     return card
+  }
+
+  func releaseReads() {
+    holdsReads = false
+    for read in heldReads { read.resume() }
+    heldReads = []
   }
 
   func disconnect() async {
@@ -191,6 +202,111 @@ struct BackgroundRefreshTests {
     #expect(post?.categoryID == PermissionPromptCard.categoryID)
     #expect(post?.userInfo[NotificationTapRouter.paneWitnessKey] == "term_w1p1")
     #expect(post?.userInfo[NotificationTapRouter.promptWitnessKey] == "toolu_1_0")
+  }
+
+  // MARK: - The Live Activity's Approve and Deny
+
+  /// The observation this run handed the card, for `session` reporting `panes`.
+  private func observation(
+    of panes: [Pane], card: PermissionPromptCard?, announced: Set<String> = []
+  ) async throws -> (HostActivityObservation, probed: [String]) {
+    let session = FakeSession(snapshot: tree(panes))
+    session.card = card
+    let driver = RecordingActivityDriver()
+    var environment = environment(
+      hosts: [workbox], center: FakeNotificationCenter(status: .authorized),
+      scheduler: CountingScheduler(),
+      announced: InMemoryAnnouncedPaneStore(seeded: [workbox.id: announced]))
+    environment.blockedPaneActivities = driver
+    let runner = BackgroundRefreshRunner(
+      environment: environment,
+      storedSelection: { self.workbox.id.uuidString },
+      makeSession: { _, _ in session }
+    )
+    await runner.run()
+    let pass = try #require(driver.passes.last)
+    return (try #require(pass.observations.first), session.probed)
+  }
+
+  private let prompt = PermissionPromptCard(paneWitness: "term_w1p1", promptWitness: "toolu_1")
+
+  /// One read, shared with the notification's card.
+  @Test("a lone blocked pane's prompt reaches the card, read once")
+  func theLonePanesPromptReachesTheCard() async throws {
+    let (seen, probed) = try await observation(
+      of: [pane("w1:p1", status: .blocked)], card: prompt)
+    #expect(seen.promptCards == ["w1:p1": prompt])
+    #expect(probed == ["w1:p1"])
+  }
+
+  /// The notifier reads only a pane it is about to announce, and the card needs the prompt of
+  /// a pane announced by an earlier run too.
+  @Test("a pane an earlier run announced is still read for the card")
+  func anAnnouncedPaneIsStillRead() async throws {
+    let (seen, probed) = try await observation(
+      of: [pane("w1:p1", status: .blocked)], card: prompt, announced: ["w1:p1"])
+    #expect(seen.promptCards == ["w1:p1": prompt])
+    #expect(probed == ["w1:p1"])
+  }
+
+  @Test("a lone blocked pane with no permission prompt clears the card's prompt")
+  func noPromptIsSaid() async throws {
+    let (seen, _) = try await observation(of: [pane("w1:p1", status: .blocked)], card: nil)
+    #expect(seen.promptCards == [:])
+  }
+
+  /// A background run has about thirty seconds, and a handshake can take most of them. The
+  /// notifier's wait and the card's wait are on the same read, so the card waits only for
+  /// what is left of the deadline the run set before the notifier's wait.
+  ///
+  /// The clock steps instead of the test sleeping: in a hosted run the main actor is shared
+  /// with suites that lay views out, and a wall-clock bound measured them, not this. The pane
+  /// was announced already, so the notifier does not wait, and the clock says the whole budget
+  /// went by. A card wait with a budget of its own would sit out the hour and fail the limit.
+  @Test(
+    "the card's prompt wait ends at the deadline the run set before the notifier's",
+    .timeLimit(.minutes(1)))
+  func theCardWaitSharesTheRunsDeadline() async throws {
+    let budget = Duration.seconds(3600)
+    let session = FakeSession(snapshot: tree([pane("w1:p1", status: .blocked)]))
+    session.card = prompt
+    session.holdsReads = true
+    let driver = RecordingActivityDriver()
+    var environment = environment(
+      hosts: [workbox], center: FakeNotificationCenter(status: .authorized),
+      scheduler: CountingScheduler(),
+      announced: InMemoryAnnouncedPaneStore(seeded: [workbox.id: ["w1:p1"]]))
+    environment.blockedPaneActivities = driver
+    let start = ContinuousClock.now
+    var reads = 0
+    let runner = BackgroundRefreshRunner(
+      environment: environment,
+      storedSelection: { self.workbox.id.uuidString },
+      makeSession: { _, _ in session },
+      promptReadBudget: budget,
+      now: {
+        // The deadline is set from the first reading; every later one is past it.
+        defer { reads += 1 }
+        return reads == 0 ? start : start + budget
+      }
+    )
+
+    await runner.run()
+    session.releaseReads()
+
+    // No time was left, so no read started.
+    #expect(session.probed.isEmpty)
+    #expect(try #require(driver.passes.last?.observations.first).promptCards == nil)
+  }
+
+  /// Several blocked panes draw no buttons, so the run spends nothing on reads for the card.
+  @Test("several blocked panes are not read for the card")
+  func severalPanesAreNotRead() async throws {
+    let (seen, probed) = try await observation(
+      of: [pane("w1:p1", status: .blocked), pane("w1:p2", status: .blocked)], card: prompt,
+      announced: ["w1:p1", "w1:p2"])
+    #expect(seen.promptCards == nil)
+    #expect(probed.isEmpty)
   }
 
   /// The hidden tree goes to the notifier too, or a pane its own host already announced would

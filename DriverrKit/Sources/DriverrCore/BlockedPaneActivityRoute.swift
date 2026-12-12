@@ -37,6 +37,27 @@ public enum BlockedPaneActivityRoute {
     return .host(hostID: first.hostID)
   }
 
+  /// The card's Approve and Deny, in that order, or `nil` when the card draws no buttons.
+  ///
+  /// Only when the card opens one pane (`target(of:)` is `.pane`), that pane waits on a
+  /// permission prompt (`BlockedPaneSummary.prompt`), and the card is not stale at `now`. A
+  /// stale card cannot say the prompt still waits. Several blocked panes open the host's
+  /// tree, and a button there would have to guess a pane.
+  ///
+  /// Both answers carry the card's witnesses. The app re-checks them on fresh reads before it
+  /// sends anything (`PermissionPromptCard.verdict`), so a button on an old card refuses
+  /// rather than answers a newer prompt.
+  public static func answers(
+    of state: BlockedPaneActivityAttributes.ContentState, at now: Date
+  ) -> [PermissionPromptAnswerRequest]? {
+    guard !state.isStale(at: now), let card = state.blocked?.prompt,
+      case .pane(let hostID, let paneID) = target(of: state)
+    else { return nil }
+    return PermissionAnswer.allCases.map {
+      PermissionPromptAnswerRequest(hostID: hostID, paneID: paneID, card: card, answer: $0)
+    }
+  }
+
   /// Where a tap lands once the app has had its say.
   ///
   /// The URL grammar does not carry a "last pane": the widget cannot know whether that pane

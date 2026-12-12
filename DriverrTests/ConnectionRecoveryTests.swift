@@ -652,4 +652,32 @@ struct ConnectionRecoveryTests {
     #expect(after?.state == .idle, "the re-read asked for a screen nobody had opened")
     #expect(await control.screenReads.isEmpty, "a round trip was spent on an unopened capture")
   }
+
+  // MARK: - The Live Activity's prompt reads
+
+  /// A read that failed on the old link is cached as "no card", which would keep the card's
+  /// Approve and Deny off for the rest of the block. A new link reads again.
+  @Test("a reconnect reads each blocked pane's prompt again")
+  func aReconnectReadsThePromptAgain() async throws {
+    let supply = TransportSupply()
+    let model = ConnectionModel(host: workbox, environment: environment { supply.make() })
+    await model.connect(password: "hunter2", persistence: .remember)
+    await model.session?.refresh()
+    let pane = try #require(model.session?.tree.blockedPanes.first)
+    var reads: [String: Int] = [:]
+    model.promptCards.reset()
+    model.promptCards.read = { pane in
+      reads[pane.id, default: 0] += 1
+      return nil
+    }
+    _ = await model.promptCards.card(for: pane)
+    #expect(reads[pane.id] == 1)
+
+    await model.reconnect()
+    #expect(model.phase == .connected)
+    _ = await model.promptCards.card(for: pane)
+
+    #expect(reads[pane.id] == 2, "the new link kept the old link's read")
+  }
+
 }

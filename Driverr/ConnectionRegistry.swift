@@ -172,7 +172,10 @@ final class ConnectionRegistry {
         machineCoreIDs: tree.machineCoreIDs,
         blockedPaneLabels: HostActivityObservation.blockedPaneLabels(in: tree),
         // An empty tree just after connect is not "nothing blocked"; see `NeedsYouSnapshot`.
-        hasReadTree: model.session?.hasReadATree ?? false
+        hasReadTree: model.session?.hasReadATree ?? false,
+        // The reads that have landed. A pane still being read gets its buttons when the read
+        // lands, which runs this pass again.
+        promptCards: model.promptCards.cards
       )
     }
   }

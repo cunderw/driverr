@@ -135,6 +135,11 @@ final class BackgroundRefreshRunner {
   private let storedSelection: @MainActor () -> String?
   private let makeSession: @MainActor (DriverrCore.Host, AppEnvironment) -> any BackgroundRefreshSession
 
+  /// How long a run may spend on prompt reads, for every pane together.
+  private let promptReadBudget: Duration
+  /// The clock the prompt reads' shared deadline is read from. A test steps it.
+  private let now: @MainActor () -> ContinuousClock.Instant
+
   /// - Parameters:
   ///   - storedSelection: the raw value `ContentView` wrote for the last selected host.
   ///     A closure so a test needs no `UserDefaults`.
@@ -148,8 +153,12 @@ final class BackgroundRefreshRunner {
     makeSession: @escaping @MainActor (DriverrCore.Host, AppEnvironment) -> any
       BackgroundRefreshSession = { host, environment in
         ConnectionModel(host: host, environment: environment)
-      }
+      },
+    promptReadBudget: Duration = .seconds(5),
+    now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
   ) {
+    self.promptReadBudget = promptReadBudget
+    self.now = now
     self.environment = environment
     self.storedSelection = storedSelection
     self.makeSession = makeSession
@@ -210,12 +219,29 @@ final class BackgroundRefreshRunner {
     let notifier = BlockedPaneNotifier(
       host: host,
       center: environment.notifications,
-      store: environment.announcedPanes
+      store: environment.announcedPanes,
+      promptReadBudget: promptReadBudget
     )
     // The reads cost a little of the run's budget, bounded by the connection's set-up
-    // deadline, and only for a pane about to be announced.
-    notifier.promptCard = { pane in await session.permissionPromptCard(for: pane) }
+    // deadline, and only for a pane about to be announced. One read per pane, shared with
+    // the Live Activity below, and one deadline for both waits.
+    let readsEnd = now() + promptReadBudget
+    let promptCards = PromptCardProbe()
+    promptCards.read = { pane in await session.permissionPromptCard(for: pane) }
+    notifier.promptCard = { pane in await promptCards.card(for: pane) }
     await notifier.sessionChanged(to: tree, isAppActive: false)
+
+    // The card draws Approve and Deny only for a lone blocked pane, so only that pane is read,
+    // in what is left of the deadline the notifier's wait started. A read that does not land
+    // in time says nothing, and the card keeps the prompt it has for the same pane
+    // (`HostActivityObservation.promptCards`).
+    var observedCards: [String: PermissionPromptCard]?
+    if tree.blockedPanes.count == 1, let pane = tree.blockedPanes.first,
+      let landed = await promptCards.card(
+        for: pane, within: max(.zero, readsEnd - now()))
+    {
+      observedCards = landed.map { [pane.id: $0] } ?? [:]
+    }
 
     // This process has no `SettingsModel`, so it reads both preference stores and pushes
     // them before the feed. With the switch off, the feed below ends the card instead of
@@ -248,7 +274,8 @@ final class BackgroundRefreshRunner {
           machineCoreIDs: tree.machineCoreIDs,
           blockedPaneLabels: HostActivityObservation.blockedPaneLabels(in: tree),
           // This pass read the tree it reports.
-          hasReadTree: true
+          hasReadTree: true,
+          promptCards: observedCards
         )
       ],
       scope: .oneHost(host.id),

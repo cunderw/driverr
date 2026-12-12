@@ -66,15 +66,24 @@ public struct BlockedPaneActivityAttributes: Codable, Hashable, Sendable {
     public let paneID: String
     public let paneTitle: String
     public let agentName: String?
+    /// The permission prompt the pane waits on, when the chat would offer exactly Approve
+    /// and Deny for it. The card then draws those two buttons; see
+    /// `BlockedPaneActivityRoute.answers(of:at:)`.
+    ///
+    /// `nil` for any other question, until the read lands, and on a card an earlier build
+    /// wrote, which decodes because the key is optional.
+    public let prompt: PermissionPromptCard?
 
     public init(
-      hostID: UUID, hostName: String, paneID: String, paneTitle: String, agentName: String?
+      hostID: UUID, hostName: String, paneID: String, paneTitle: String, agentName: String?,
+      prompt: PermissionPromptCard? = nil
     ) {
       self.hostID = hostID
       self.hostName = hostName
       self.paneID = paneID
       self.paneTitle = paneTitle
       self.agentName = agentName
+      self.prompt = prompt
     }
   }
 

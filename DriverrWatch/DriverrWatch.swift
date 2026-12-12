@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import DriverrCore
 import SwiftUI
 import WidgetKit
@@ -6,6 +7,12 @@ import WidgetKit
 @main
 struct DriverrWatch: WidgetBundle {
   var body: some Widget { BlockedPaneActivityWidget() }
+}
+
+/// Puts `DriverrCore`'s intents in this extension's App Intents metadata, so the card's
+/// Approve and Deny buttons name an intent the system knows.
+struct DriverrWatchIntents: AppIntentsPackage {
+  static var includedPackages: [any AppIntentsPackage.Type] { [DriverrCoreIntents.self] }
 }
 
 struct BlockedPaneActivityWidget: Widget {
@@ -17,7 +24,10 @@ struct BlockedPaneActivityWidget: Widget {
       // pane or the host's tree and builds the URL, so `swift test` covers it.
       // `Driverr/ActivityURLRouter.swift` is the receiving end.
       let url = BlockedPaneActivityRoute.url(for: context.state)
-      BlockedPaneCard(state: context.state, isStale: isStale, showsGlyph: true, theme: theme)
+      BlockedPaneCard(
+        state: context.state, isStale: isStale, showsGlyph: true, theme: theme,
+        answers: answers(for: context.state, isStale: isStale)
+      )
         .padding()
         // The ground stays black. The theme's own surface would break the status hues: on the
         // worst light theme the system red reads 2.74:1 and the working yellow 1.17:1, and even
@@ -67,7 +77,8 @@ struct BlockedPaneActivityWidget: Widget {
           // corner radius and is clipped. `showsGlyph: false` because the leading region has
           // the glyph.
           BlockedPaneCard(
-            state: context.state, isStale: isStale, showsGlyph: false, theme: theme
+            state: context.state, isStale: isStale, showsGlyph: false, theme: theme,
+            answers: answers(for: context.state, isStale: isStale)
           )
           .padding(.horizontal, 6)
           .padding(.bottom, 6)
@@ -86,6 +97,15 @@ struct BlockedPaneActivityWidget: Widget {
       return island.widgetURL(url)
     }
   }
+}
+
+/// The card's Approve and Deny, or `nil` for no buttons. The rule is
+/// `BlockedPaneActivityRoute.answers(of:at:)`. `isStale` also covers the system's own stale
+/// mark, which the rule cannot see.
+private func answers(
+  for state: BlockedPaneActivityAttributes.ContentState, isStale: Bool
+) -> [PermissionPromptAnswerRequest]? {
+  isStale ? nil : BlockedPaneActivityRoute.answers(of: state, at: .now)
 }
 
 /// The theme the app last published into the shared App Group, or `nil`.
@@ -188,11 +208,33 @@ private struct BlockedPaneCard: View {
   /// What the app published across the App Group, or `nil` for the fixed colours.
   let theme: WidgetThemeSnapshot?
 
+  /// Approve and Deny for the pane's permission prompt, or `nil` for none.
+  let answers: [PermissionPromptAnswerRequest]?
+
   /// The dark half in both system appearances. The card and the island are drawn on their own
   /// black grounds, never on the system's light surface.
   private var half: WidgetThemeSnapshot.Half? { theme?.dark }
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      text
+      if let answers {
+        AnswerButtons(answers: answers, theme: half)
+          // In the island the row sits low enough for the island's bottom corners to cut the
+          // buttons' outer corners. The Lock Screen card has its own padding.
+          .padding(.horizontal, showsGlyph ? 0 : 10)
+      }
+    }
+    // Both presentations have a height cap. With the buttons, the island had 13 pt to spare
+    // at the default size and cut the buttons in half at xxxLarge, so the card does not grow
+    // past the default size while it shows them.
+    .dynamicTypeSize(answers == nil ? Self.anySize : Self.sizeWithButtons)
+  }
+
+  private static let anySize = DynamicTypeSize.xSmall...DynamicTypeSize.accessibility5
+  private static let sizeWithButtons = DynamicTypeSize.xSmall...DynamicTypeSize.large
+
+  private var text: some View {
     HStack(alignment: .top, spacing: 8) {
       if showsGlyph {
         BlockedPaneGlyph(state: state, isStale: isStale)
@@ -206,6 +248,8 @@ private struct BlockedPaneCard: View {
         Text(state.detail(isStale: isStale))
           .font(.subheadline)
           .foregroundStyle(isStale ? AnyShapeStyle(.secondary) : AnyShapeStyle(.foreground))
+          // One line under the buttons, as the caption below.
+          .lineLimit(answers == nil ? 2 : 1)
         // The blocked pane's own caption. A calm card has no single pane, so `context` is `nil`.
         // No `lineLimit(1)`, which let a long title push the host name off; the stack's
         // two-line limit bounds it.
@@ -213,12 +257,21 @@ private struct BlockedPaneCard: View {
           Text(context)
             .font(.caption)
             .foregroundStyle(.secondary)
+            // One line under the buttons; see `answers`.
+            .lineLimit(answers == nil ? 2 : 1)
         }
         // A date style, not a formatted string: the system refreshes a style without waking the
         // widget, so it keeps counting after the card is archived. A format style freezes.
-        Text("Last confirmed \(state.lastConfirmedAt, style: .relative) ago")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        //
+        // Not drawn above the buttons. Both presentations stop at 160 pt, and the expanded
+        // island clipped the buttons by 6 pt with this line in. A card with buttons is fresh by
+        // construction (`BlockedPaneActivityRoute.answers` gives none to a stale card), and the
+        // app reads the prompt again before it sends.
+        if answers == nil {
+          Text("Last confirmed \(state.lastConfirmedAt, style: .relative) ago")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       }
       .lineLimit(2)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,5 +306,49 @@ private struct BlockedPaneCard: View {
       text.foregroundStyle(
         !isStale && state.needsYou ? AnyShapeStyle(Color.red) : AnyShapeStyle(.foreground))
     }
+  }
+}
+
+/// The card's Approve and Deny.
+///
+/// Each runs `AnswerPermissionPromptIntent`, which opens Driverr on the pane and answers it
+/// there, once fresh reads show the same prompt still waits. Deny on the leading side and
+/// Approve on the trailing side, the order of an alert's Cancel and its action. Deny takes the
+/// destructive role. Approve takes the accent fill the calm headline uses, with its readable
+/// foreground, from the default theme before the app has published one.
+private struct AnswerButtons: View {
+  let answers: [PermissionPromptAnswerRequest]
+  let theme: WidgetThemeSnapshot.Half?
+
+  /// The published theme's accent, or the default theme's before the app has published one,
+  /// so the label always takes the measured readable foreground. A fixed white on the system
+  /// blue reads 3.42:1.
+  private var accent: WidgetThemeSnapshot.Half {
+    theme ?? WidgetThemeSnapshot(theme: .default).dark
+  }
+
+  var body: some View {
+    HStack(spacing: 8) {
+      if let deny = answers.first(where: { $0.answer == .deny }) {
+        Button(role: .destructive, intent: AnswerPermissionPromptIntent(deny)) {
+          label(deny)
+        }
+        .buttonStyle(.bordered)
+      }
+      if let approve = answers.first(where: { $0.answer == .approve }) {
+        Button(intent: AnswerPermissionPromptIntent(approve)) {
+          label(approve)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Color(accent.accent))
+        .foregroundStyle(Color(accent.accentForeground))
+      }
+    }
+  }
+
+  private func label(_ request: PermissionPromptAnswerRequest) -> some View {
+    Text(request.answer.title)
+      .font(.subheadline.weight(.semibold))
+      .frame(maxWidth: .infinity)
   }
 }

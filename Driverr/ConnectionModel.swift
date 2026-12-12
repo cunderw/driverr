@@ -210,7 +210,11 @@ final class ConnectionModel {
     limitResets = LimitResetNotifier(host: host, center: environment.notifications)
     // A blocked pane's card offers Approve and Deny only where the chat would. Weak, because
     // the notifier is this object's own.
-    notifier.promptCard = { [weak self] pane in await self?.permissionPromptCard(for: pane) }
+    // One read per blocked pane, shared by the notification and the Live Activity. Weak,
+    // because the probe is this object's own.
+    promptCards.read = { [weak self] pane in await self?.permissionPromptCard(for: pane) }
+    promptCards.onCardLanded = { [weak self] in self?.onLiveActivityInputChanged?() }
+    notifier.promptCard = { [weak self] pane in await self?.promptCards.card(for: pane) }
   }
 
   // MARK: - Which pane this host was last open on
@@ -298,6 +302,10 @@ final class ConnectionModel {
   /// every poll's result through `onSessionChanged`.
   @ObservationIgnored private let notifier: BlockedPaneNotifier
 
+  /// What the chat would offer each blocked pane, for the Live Activity's Approve and Deny
+  /// and a notification's. Tracks `session.tree`, the tree the card's observation reads.
+  @ObservationIgnored let promptCards = PromptCardProbe()
+
   /// This host's usage-limit reset reminders, and the stop notice's Continue opt-in. Here, not
   /// on the transcript cache, so it outlives `disconnect()`.
   @ObservationIgnored let limitResets: LimitResetNotifier
@@ -314,6 +322,8 @@ final class ConnectionModel {
   /// tree: a pane herdr stops reporting is not in `Changes.moved`, and its card must still be
   /// withdrawn.
   private func announceBlockedPanes() {
+    // Before the notifier, which reads through the same probe.
+    if let session, session.hasReadATree { promptCards.track(blocked: session.tree.blockedPanes) }
     notifyOfBlockedPanes()
 
     // The Live Activity is one card for the whole app, so the registry gathers every host
@@ -713,6 +723,8 @@ final class ConnectionModel {
           self?.announceBlockedPanes()
         }
         self.session = session
+        // A read on the old link may have failed and been kept as "no card". Read again.
+        promptCards.reset()
         for _ in 0..<carried { session.startLiveUpdates() }
         // A reconnect that nothing holds still has to publish a tree, or the cover rule cannot
         // see this host's core id and the host that added its machine keeps listing it. A Task,
@@ -1041,7 +1053,13 @@ final class ConnectionModel {
       for: answer, pane: pane, transcript: reads?.transcript, screen: reads?.screen)
     {
     case .send(let key): await composer.send(key)
-    case .refuse(let error): composer.refuse(error)
+    case .refuse(let error):
+      composer.refuse(error)
+      // The read behind the card's buttons named another prompt. Without this, the card would
+      // keep offering it until the pane is next seen not blocked. The pass drops the buttons,
+      // and the next poll reads the pane again.
+      promptCards.forget(pane.id)
+      onLiveActivityInputChanged?()
     }
   }
 
@@ -1086,6 +1104,7 @@ final class ConnectionModel {
     await coordinator?.disconnect()
     coordinator = nil
     session = nil
+    promptCards.reset()
     herdr = nil
     transcripts = nil
     paneScreens = nil
