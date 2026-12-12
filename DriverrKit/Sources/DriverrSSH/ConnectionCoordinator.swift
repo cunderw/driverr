@@ -88,7 +88,8 @@ public actor ConnectionCoordinator {
   ///   handshake deadline does not count the wait. Every call has returned by the time
   ///   `connect` returns or throws. A banner already in the transport's stream when
   ///   authentication settles still reaches `onSignIn`, even when authentication settles at
-  ///   once. A fast success can set the sign-in time and clear it again.
+  ///   once. A fast success can call `onSignIn` and then clear the sign-in URL, and the
+  ///   handshake clock starts and stops again.
   public func connect(
     to host: DriverrCore.Host,
     validator: any HostKeyValidator,
@@ -197,8 +198,9 @@ public actor ConnectionCoordinator {
   private var signInURL: URL?
   /// Set when this attempt's `authenticate` has returned or thrown and the watcher has read
   /// every banner the transport sent. The transport finishes the banner stream when
-  /// authentication settles, so the watcher has ended by then, and a banner read after this
-  /// point must not start the clock again.
+  /// authentication settles, so the watcher has ended by then. The guard in `received` then
+  /// matters only when a new `connect` on the same coordinator overlaps this attempt: a
+  /// banner read after this point must not start the clock again.
   private var isAuthenticationSettled = false
 
   /// Offers the credential, and watches the auth banners while the server holds it.

@@ -96,8 +96,10 @@ struct TailscaleSSHTests {
     "a check-mode hold that outlasts the handshake deadline still connects",
     .timeLimit(.minutes(1)))
   func checkModeHoldOutlastsTheDeadline() async throws {
-    // Long enough that a stalled hosted runner finishes the TCP connect and key exchange
-    // inside it (#213). The hold is signal-driven, so the deadline is not a race.
+    // The hold ends on a signal, so the server's timing does not matter. The deadline still
+    // starts at connect, so a runner that stalls for longer than it during TCP connect and
+    // key exchange fails the test before any banner (#213). It is wide for that reason: the
+    // hosted failure took 1.2 s against 500 ms. The sleep below is bounded below only.
     let deadline = Duration.seconds(3)
     try await withServer(.checkUntilEnded(banner: Self.checkBanner)) { server, host in
       let coordinator = ConnectionCoordinator(
@@ -105,6 +107,7 @@ struct TailscaleSSHTests {
         handshakeDeadline: deadline
       )
       let (signIns, signedIn) = AsyncStream.makeStream(of: URL.self)
+      let start = ContinuousClock.now
       let attempt = Task {
         // Finished on every path, so a connect that fails before the banner ends the wait.
         defer { signedIn.finish() }
@@ -117,9 +120,10 @@ struct TailscaleSSHTests {
       }
       var received = signIns.makeAsyncIterator()
       #expect(await received.next() != nil, "the connect ended before the sign-in banner")
-      // A lower bound: the deadline started before the banner, so sleeping a whole deadline
-      // after it passes the deadline however slow the machine is.
-      try await Task.sleep(for: deadline + .milliseconds(500))
+      // Until half a second past the deadline's end, counted from before the connect began,
+      // so the deadline has passed by then. A slow machine only sleeps longer, and the
+      // deadline is not counted from the banner, so a late banner adds no wait.
+      try await Task.sleep(until: start + deadline + .milliseconds(500), clock: .continuous)
       await server.endCheck(accepting: true)
       _ = await attempt.result
       let phase = await coordinator.phase
@@ -489,8 +493,9 @@ extension TailscaleSSHTests {
   /// #213, the line-257 flake. The server sends the sign-in banner and ends authentication
   /// at once. The banner is in the transport's stream before `authenticate` throws, but the
   /// watcher can read it after `settleAuthentication` has cancelled it, which drops it. Run
-  /// 500 times at once so the race shows: 497 of 500 failed on 44a8e02, and the real server
-  /// (`.deny` with the check banner) dropped it 3 times in 400.
+  /// 500 times at once so the race shows: 496 of 500 failed with the old
+  /// `settleAuthentication`, and the real server (`.deny` with the check banner) dropped it 3
+  /// times in 400.
   @Test("a sign-in banner sent before authentication ends still reaches onSignIn", arguments: 0..<500)
   func signInBannerBeforeAnImmediateCloseReachesOnSignIn(run: Int) async throws {
     let transport = FakeSSHTransport(
