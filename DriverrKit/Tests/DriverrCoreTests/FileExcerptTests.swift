@@ -315,6 +315,21 @@ struct FileExcerptTests {
     #expect(FileEdit(firstHunkOf: TranscriptDiff(filePath: "a", lines: [.hunk("@@ -1 +1 @@")])) == nil)
   }
 
+  @Test(
+    "a tab expands to the next stop four columns apart",
+    arguments: [
+      ("\tx", "    x"),
+      ("ab\tc", "ab  c"),
+      ("abcd\te", "abcd    e"),
+      ("\t\tx", "        x"),
+      ("a\t\tb", "a       b"),
+      ("no tabs", "no tabs"),
+      ("", ""),
+    ])
+  func tabs(line: String, shown: String) {
+    #expect(FileExcerpt.expandingTabs(line) == shown)
+  }
+
   @Test("a binary file says it is not shown, with its size")
   func binaryNotice() {
     let problem = FileViewerCopy.binary(size: 4096)

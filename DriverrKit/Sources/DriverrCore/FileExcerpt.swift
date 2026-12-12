@@ -48,6 +48,30 @@ public struct FileExcerpt: Hashable, Sendable {
   /// How much of the file's start is searched for a NUL byte, as `git` and `grep` do.
   static let binaryProbeBytes = 8000
 
+  /// The columns between tab stops. 4, not a terminal's 8: it is what Xcode and most code
+  /// editors show, and on a phone each column of indent costs a column of code.
+  public static let tabWidth = 4
+
+  /// `line` with each tab replaced by the spaces to the next tab stop, so the viewer draws
+  /// what it measures. A tab drawn as itself goes to a stop the text system picks, and a
+  /// line's width could not be read from its length.
+  public static func expandingTabs(_ line: String) -> String {
+    guard line.contains("\t") else { return line }
+    var shown = ""
+    var column = 0
+    for character in line {
+      if character == "\t" {
+        let spaces = tabWidth - column % tabWidth
+        shown += String(repeating: " ", count: spaces)
+        column += spaces
+      } else {
+        shown.append(character)
+        column += 1
+      }
+    }
+    return shown
+  }
+
   /// The path as it was asked for.
   public let path: String
   /// The file's lines, without line ends. A cut file has no partial last line. Empty for an

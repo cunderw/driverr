@@ -212,11 +212,20 @@ struct FileViewerSheet: View {
 /// so this is a cold open: the lazy stack has built only the rows near its top, and a proxy
 /// finds no target there. A position resolves its target as the content arrives.
 struct FileLinesView: View {
+  /// The lines as drawn: tabs expanded (`FileExcerpt.expandingTabs`), so a line's length in
+  /// characters is its width in columns and the longest line is the widest.
   let lines: [String]
   /// The lines to scroll to and mark, numbered from 1.
   let focus: ClosedRange<Int>?
   let font: Font
   let highlight: Color
+
+  init(lines: [String], focus: ClosedRange<Int>?, font: Font, highlight: Color) {
+    self.lines = lines.map(FileExcerpt.expandingTabs)
+    self.focus = focus
+    self.font = font
+    self.highlight = highlight
+  }
 
   /// Where the first edited line rests: a quarter of the way down, so the lines above it
   /// show it in its place. At the leading edge, so a long line does not move the view
@@ -235,7 +244,9 @@ struct FileLinesView: View {
   /// **Every row is this wide, not `maxWidth: .infinity`.** A lazy stack takes the width of
   /// the rows it has built, which near the edit are short: the content stopped 25 pt past
   /// the screen and a long line could not be scrolled into view. The longest line is picked
-  /// by character count, which is its width in a monospaced face.
+  /// by character count, which is its width in a monospaced face once tabs are expanded.
+  /// A wide character (CJK, most emoji) takes two columns and counts as one, so a line of
+  /// them can still be clipped.
   @State private var longestRowWidth: CGFloat = 0
 
   var body: some View {
