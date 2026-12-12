@@ -193,6 +193,17 @@ struct PaneChatView: View {
   /// This view's only request of the scroll position. See `ChatCollectionView.jumpToken`.
   @State private var jumpToken = 0
 
+  /// Whether a search result's reveal is waiting for the chat, or applied and not yet consumed.
+  ///
+  /// A pane switch and a closed sub-agent each bump `jumpToken`, from an `onChange` that runs
+  /// after the update in which the coordinator applied the reveal. The bump would land in the
+  /// next update and undo it. On iPad, a result on another pane of the open host is exactly that
+  /// pane switch, and when the page already holds the turn the model publishes in the same
+  /// update. The coordinator consumes the reveal a run-loop turn after applying it, so this
+  /// stays true through those `onChange`s. A reveal published later, after a fetch, arrives
+  /// after the bump and wins on its own.
+  private var revealsPending: Bool { model.revealRequest != nil }
+
   /// Bumped when the reader opens a tool run or expands a bounded turn. The scroll owner sees
   /// only a cell resizing, which looks like a turn growing at the end. See
   /// `ChatReaderPlace.Event.rowExpansionChanged`.
@@ -440,7 +451,8 @@ struct PaneChatView: View {
     .onChange(of: shown.subagent?.link) {
       // The captured screen is the pane's, so it is never the way into or out of a sub-agent.
       isShowingScreen = false
-      jumpToken += 1
+      // A search result closes an open sub-agent before it reveals; see `revealsPending`.
+      if !revealsPending { jumpToken += 1 }
       autoLoadFailed = false
       readerState = ChatReaderState()
     }
@@ -449,8 +461,8 @@ struct PaneChatView: View {
       isChoosingFile = false
       // SwiftUI keeps the coordinator across a pane switch, so without this the new pane's chat
       // would hold an anchor from the previous pane's transcript instead of opening at the
-      // newest turn.
-      jumpToken += 1
+      // newest turn. Not under a search result's reveal; see `revealsPending`.
+      if !revealsPending { jumpToken += 1 }
       // A failed read of this pane's file says nothing about the next pane's.
       autoLoadFailed = false
       // The reader's state belongs to the old conversation; the coordinator reports the new
@@ -536,10 +548,17 @@ struct PaneChatView: View {
             paging: shown.paging,
             isPagingBack: shown.isPagingBack,
             pagingError: shown.lastPagingError?.errorDescription,
-            activity: footActivity
+            activity: footActivity,
+            isMatchFurtherBack: shown.isMatchFurtherBack
           ),
           jumpToken: jumpToken,
           expansionToken: expansionToken,
+          // Published once the page holding the turn has landed. See `PaneTranscriptModel.reveal`.
+          reveal: shown.revealRequest,
+          onRevealApplied: { applied in
+            if case .turn(let id) = applied.place { focusedTurnID = id }
+            shown.consumeReveal(applied.serial)
+          },
           dismissesKeyboardImmediately: isComposerCollapsed,
           onReaderState: { readerState = $0 },
           onScrollGeometry: onScrollGeometry,
@@ -577,7 +596,13 @@ struct PaneChatView: View {
       .safeAreaBar(edge: .top, spacing: 0) { floatingCapsules(for: transcript) }
       // Once per appearance of a ready transcript. This branch's identity is stable across
       // scrolls and expansions, so a later refresh does not steal focus back.
-      .onAppear { focusedTurnID = transcript.turns.last?.id }
+      .onAppear {
+        if case .turn(let id) = shown.revealRequest?.place {
+          focusedTurnID = id
+        } else {
+          focusedTurnID = transcript.turns.last?.id
+        }
+      }
       // Focusing the composer returns to the newest turn; see `isComposerFocused`. No deferral
       // is needed: the coordinator sets a place, and every layout pass the inset change causes
       // re-applies it.
@@ -1022,6 +1047,14 @@ struct PaneChatView: View {
   @ViewBuilder
   private func pagingControl(_ paging: TranscriptPaging, outcome: TranscriptOutcome) -> some View {
     VStack(alignment: .leading, spacing: 6) {
+      // First, because it is why the reader is here: a search result whose turn is further
+      // back than the reveal reached. Load more below is the way to it.
+      if shown.isMatchFurtherBack {
+        Text(TranscriptSearchCopy.matchIsEarlier)
+          .font(.footnote)
+          .foregroundStyle(Color.primary)
+          .accessibilityIdentifier("pane.chat.paging.matchIsEarlier")
+      }
       if !paging.isBillRedundant(outcome: outcome) {
         Text(paging.held)
           .font(.caption2)

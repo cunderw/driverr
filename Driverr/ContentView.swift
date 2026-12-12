@@ -146,6 +146,8 @@ struct ContentView: View {
   /// The host list's transcript search. See `hostListScreen`.
   @State private var transcriptSearch = TranscriptSearchModel()
   @State private var transcriptQuery = ""
+  /// The search result opened last, for the iPad sidebar's mark. See `openSearchHitID`.
+  @State private var openedSearchHit: TranscriptSearchHit?
   @State private var isShowingSettings = false
   /// The host a delete gesture has asked about, not yet confirmed. At the root, because the
   /// confirmation is presented here and must outlive the row it removes.
@@ -781,7 +783,9 @@ struct ContentView: View {
   private var hostListScreen: some View {
     Group {
       if transcriptSearch.phase != .idle {
-        TranscriptSearchResultsView(phase: transcriptSearch.phase) { openSearchResult($0) }
+        TranscriptSearchResultsView(
+          phase: transcriptSearch.phase, openHitID: openSearchHitID
+        ) { openSearchResult($0) }
       } else if let model {
         hostList(model)
       } else {
@@ -846,7 +850,19 @@ struct ContentView: View {
 
   /// See `TerminalPresenter.openSearchResult(_:)`.
   private func openSearchResult(_ hit: TranscriptSearchHit) {
+    openedSearchHit = hit
     terminalPresenter.openSearchResult(hit)
+  }
+
+  /// The result the detail column is showing, which the iPad sidebar marks. `nil` on the phone,
+  /// where the results are under the pushed pane, and once the scene shows another pane or
+  /// host, so the mark never names a pane that is not open.
+  private var openSearchHitID: TranscriptSearchHit.ID? {
+    guard sizeClass == .regular, let hit = openedSearchHit,
+      let scene = terminalPresenter.request?.scene, scene.host.id == hit.hostID,
+      scene.current == .pane(id: hit.paneID)
+    else { return nil }
+    return hit.id
   }
 
   // MARK: - Hardware keys

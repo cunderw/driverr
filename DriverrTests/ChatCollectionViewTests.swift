@@ -977,6 +977,105 @@ struct ChatCollectionViewTests {
       #expect(abs(offsetAfterFocusScroll - restingOffset) > 1, "\(focusScrollWasUndone)")
       #expect(coordinator.place.isPositionedByReader, "\(focusScrollWasUndone)")
 
+      // MARK: - 7. A search result opens at its turn
+
+      // A jump and a reveal in one update, as on iPad when a result's pane is switched to and
+      // its page already holds the turn. The reveal must win. The reader states are collected
+      // from here on, to see what SwiftUI is told.
+      var states: [ChatReaderState] = []
+      coordinator.onReaderState = { states.append($0) }
+      let revealedTurn = "turn-0"
+      coordinator.take(jumped: true, reveal: ChatReveal(serial: 901, place: .turn(revealedTurn)))
+      settle(collection)
+      let revealedPath = source.indexPath(for: .turn(revealedTurn))
+      func revealedTop() -> CGFloat? {
+        revealedPath.flatMap { collection.layoutAttributesForItem(at: $0) }
+          .map { $0.frame.minY - collection.contentOffset.y }
+      }
+      pump(until: { !states.isEmpty })
+      let topAfterReveal = revealedTop()
+
+      let revealed = """
+        On the \(device) a jump and a reveal of \(revealedTurn) arrived in one update. The \
+        place is \(coordinator.place) and the turn's top is at \(String(describing: topAfterReveal)) \
+        in the scroll view, against the visible region's top at \
+        \(collection.adjustedContentInset.top). The reveal goes after the jump, so the turn is \
+        held at the top; following the end instead means the jump undid it.
+        """
+      #expect(
+        coordinator.place == .reading(anchorItemID: revealedTurn, offsetWithinItem: 0),
+        "\(revealed)")
+      #expect(
+        abs((topAfterReveal ?? .infinity) - collection.adjustedContentInset.top) < 1,
+        "\(revealed)")
+
+      // What SwiftUI hears: the jump-to-latest control, since the end is far below. The reveal
+      // lands near the front, but that is not the reader asking for older turns, so no rising
+      // `isNearStart` edge reaches the backfill. The first report after a reveal is sent, not
+      // swallowed as a baseline.
+      let told = """
+        On the \(device) after the reveal SwiftUI was told \(states). It must hear \
+        isNearStart false, or the backfill fetches a priced page the reader never asked for, and \
+        on the phone, where the end is well below, showsJumpToLatest true.
+        """
+      #expect(states.last?.isNearStart == false, "\(told)")
+      if device == "phone" { #expect(states.last?.showsJumpToLatest == true, "\(told)") }
+
+      // A turn arriving at the end does not move the revealed turn.
+      coordinator.apply(
+        turns: older + spikeTranscript()
+          + [TranscriptTurn(id: "turn-new", speech: .human("A new turn at the end."))],
+        showsPaging: false, showsActivity: false, inputs: spikeRowInputs)
+      settle(collection)
+      let topAfterAppend = revealedTop()
+      #expect(
+        abs((topAfterAppend ?? .infinity) - (topAfterReveal ?? 0)) < 1,
+        """
+        On the \(device) a turn arrived at the end and the revealed turn's top moved from \
+        \(String(describing: topAfterReveal)) to \(String(describing: topAfterAppend)).
+        """)
+
+      // The same request carried by a later update is not applied again, so a reader who has
+      // since moved keeps their place; a jump of their own still follows the end.
+      coordinator.take(jumped: true, reveal: ChatReveal(serial: 901, place: .turn(revealedTurn)))
+      #expect(
+        !coordinator.place.isPositionedByReader,
+        "On the \(device) a reveal already applied was applied again: \(coordinator.place)")
+
+      // A drag after the reveal is the reader's own, so near the front it asks for older turns
+      // again.
+      coordinator.take(jumped: false, reveal: ChatReveal(serial: 902, place: .turn(revealedTurn)))
+      settle(collection)
+      states.removeAll()
+      collection.delegate?.scrollViewWillBeginDragging?(collection)
+      collection.delegate?.scrollViewDidScroll?(collection)
+      pump(until: { !states.isEmpty })
+      #expect(
+        states.last?.isNearStart == true,
+        "On the \(device) a drag at the front after a reveal told SwiftUI \(states).")
+
+      // A turn within a screen of the end cannot rest at the top: the offset is clamped to the
+      // end. It is in view, and the reader stays on it.
+      let lastTurn = "turn-new"
+      coordinator.take(jumped: false, reveal: ChatReveal(serial: 903, place: .turn(lastTurn)))
+      settle(collection)
+      if let path = source.indexPath(for: .turn(lastTurn)),
+        let frame = collection.layoutAttributesForItem(at: path)?.frame
+      {
+        let top = frame.minY - collection.contentOffset.y
+        #expect(
+          top >= collection.adjustedContentInset.top - 1
+            && top < collection.bounds.height - collection.adjustedContentInset.bottom,
+          """
+          On the \(device) the revealed last turn's top is at \(top), outside the visible region \
+          \(collection.adjustedContentInset.top) to \
+          \(collection.bounds.height - collection.adjustedContentInset.bottom).
+          """)
+      } else {
+        Issue.record("On the \(device) the appended turn is not in the layout.")
+      }
+      #expect(coordinator.place == .reading(anchorItemID: lastTurn, offsetWithinItem: 0))
+
       withExtendedLifetime(window) {}
     }
   }

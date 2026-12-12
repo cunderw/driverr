@@ -593,7 +593,7 @@ struct AppEnvironment {
   /// phone the transcript arrives after the view is up. `-uiTestingSlowTranscript` makes the
   /// fake take its time, so a UI test runs the device's path.
   private static var fixtureRunner: CommandRunner {
-    let run = transcriptFixture.run
+    let run = isRevealOutOfReach ? firstPageOnly(transcriptFixture.run) : transcriptFixture.run
     guard isTranscriptSlow else { return run }
     return { command in
       try await Task.sleep(for: .milliseconds(900))
@@ -1805,6 +1805,24 @@ struct AppEnvironment {
         ),
       ]
     }
+
+  /// `-uiTestingRevealOutOfReach`: every page read is held to the first page's records, so a
+  /// search match older than the first page can never be reached. With
+  /// `-uiTestingPagedTranscript`, a reveal of an early turn widens, gains nothing and opens at
+  /// the top of the page, where the paging row says the match is further back. `FakeTranscriptHost`
+  /// honours whatever record bound it is asked for, so without this every match is reachable.
+  static var isRevealOutOfReach: Bool {
+    ProcessInfo.processInfo.arguments.contains("-uiTestingRevealOutOfReach")
+  }
+
+  /// `run`, with every read's record bound (`tail -n N`) replaced by the first page's 60.
+  private static func firstPageOnly(_ run: @escaping CommandRunner) -> CommandRunner {
+    { command in
+      try await run(
+        command.replacingOccurrences(
+          of: #"tail -n [0-9]+"#, with: "tail -n 60", options: .regularExpression))
+    }
+  }
 
   /// Whether this launch should serve a conversation with more of the file behind it.
   static var isTranscriptPaged: Bool {

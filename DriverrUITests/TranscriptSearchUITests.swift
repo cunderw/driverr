@@ -71,7 +71,152 @@ final class TranscriptSearchUITests: XCTestCase {
     require(app, "pane.chat", "Expected the result to open the pane's chat", timeout: 20)
   }
 
+  // MARK: - Opening at the matching turn
+
+  /// A match older than the first page opens with its turn on screen and the way back to the
+  /// newest offered.
+  ///
+  /// `-uiTestingPagedTranscript` serves 90 turns and a first page of 60, so step 3 is not in it,
+  /// and `-uiTestingSlowTranscript` makes every read take a host's time, so the chat is up before
+  /// the page that holds the turn lands. A fake that answers at once never runs that case.
+  @MainActor
+  func testAResultFromAnEarlierPageOpensAtItsTurn() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = launchPaged()
+    connect(app, to: "workbox")
+    waitForBothBlockedPanes(app)
+    returnToTheHostList(app)
+
+    search(app, for: "Step 3: the guard")
+    let result = resultRow(app, pane: "needs a decision", saying: "Step 3: the guard")
+    XCTAssertTrue(
+      result.waitForExistence(timeout: 20),
+      "Expected a result for step 3.\nTree was:\n\(app.debugDescription)")
+    result.tap()
+
+    require(app, "pane.chat", "Expected the result to open the pane's chat", timeout: 20)
+    requireOnScreen(app, turnBeginning: "Step 3:", "The chat did not open at the matched turn")
+    require(
+      app, "pane.chat.jumpToLatest",
+      "The chat opened at an early turn, so the way back to the newest turn must show")
+  }
+
+  /// On iPad a result on another pane of the open host is a pane switch inside the scene, and
+  /// the switch asks the chat for the newest turn. When the page already holds the turn the
+  /// reveal arrives in the same update, and the switch must not undo it. The sidebar marks the
+  /// open result, and only while its pane is open.
+  @MainActor
+  func testOnIPadAResultOnAnotherPaneOfTheOpenHostOpensAtItsTurnAndIsMarked() throws {
+    try XCTSkipUnless(
+      UIDevice.current.userInterfaceIdiom == .pad,
+      "Only the iPad keeps the results beside the pane, and switches panes inside one scene")
+    XCUIDevice.shared.orientation = .portrait
+    let app = launchPaged()
+    connect(app, to: "workbox")
+    waitForBothBlockedPanes(app)
+
+    // Step 20 is in the first page, two screens from the end.
+    search(app, for: "Step 20: the guard")
+    let result = resultRow(app, pane: "needs a decision", saying: "Step 20: the guard")
+    XCTAssertTrue(
+      result.waitForExistence(timeout: 20),
+      "Expected a result for step 20.\nTree was:\n\(app.debugDescription)")
+    result.tap()
+    require(app, "pane.chat", "Expected the result to open the pane's chat", timeout: 20)
+    requireOnScreen(app, turnBeginning: "Step 20:", "The first open did not reach the turn")
+    XCTAssertTrue(result.isSelected, "The sidebar does not mark the open result")
+
+    // Another pane of the same host, through the scene's own switcher. The mark goes with it.
+    require(app, "terminal.panes", "Expected the panes button").tap()
+    let tile = app.buttons.matching(identifier: "terminal.sheet.pane")
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "terminal wiring")).firstMatch
+    XCTAssertTrue(
+      tile.waitForExistence(timeout: 10),
+      "Expected a tile for 'terminal wiring'.\nTree was:\n\(app.debugDescription)")
+    tile.tap()
+    requireGone(
+      app, app.buttons.matching(identifier: "terminal.sheet.pane").firstMatch,
+      "Expected choosing a pane to dismiss the sheet")
+    let unmarked = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "isSelected == false"), object: result)
+    XCTAssertEqual(
+      XCTWaiter().wait(for: [unmarked], timeout: 10), .completed,
+      "The sidebar still marks a result whose pane is no longer open")
+
+    // Back through the result: the page on screen for that pane holds the turn.
+    result.tap()
+    requireOnScreen(
+      app, turnBeginning: "Step 20:",
+      "The pane switch's jump to the newest turn undid the reveal")
+    require(
+      app, "pane.chat.jumpToLatest", "The reveal left the chat at the end, so nothing shows")
+    XCTAssertTrue(result.isSelected, "The sidebar does not mark the result opened again")
+  }
+
   // MARK: - Helpers
+
+  /// One seeded host serving the 90-turn conversation at a host's speed.
+  @MainActor
+  private func launchPaged() -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchArguments += [
+      "-uiTesting", "-uiTestingSeedHost", "-uiTestingConnected", "-uiTestingPagedTranscript",
+      "-uiTestingSlowTranscript",
+    ]
+    app.launch()
+    return app
+  }
+
+  @MainActor
+  private func search(_ app: XCUIApplication, for text: String) {
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(
+      field.waitForExistence(timeout: 10),
+      "Expected the host list's search field.\nTree was:\n\(app.debugDescription)")
+    field.tap()
+    field.typeText(text)
+    submit(app, field)
+  }
+
+  @MainActor
+  private func resultRow(_ app: XCUIApplication, pane: String, saying text: String)
+    -> XCUIElement
+  {
+    app.buttons.matching(identifier: "search.result")
+      .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", pane, text))
+      .firstMatch
+  }
+
+  /// Waits for the turn whose label starts with `prefix` to exist and be hittable. Existence
+  /// first: a collection view cell is briefly absent while it is rebuilt, and `isHittable` on
+  /// an absent element raises.
+  @MainActor
+  private func requireOnScreen(
+    _ app: XCUIApplication, turnBeginning prefix: String, _ message: String,
+    timeout: TimeInterval = 20
+  ) {
+    let turn = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline && !(turn.exists && turn.isHittable) {
+      usleep(200_000)
+    }
+    XCTAssertTrue(
+      turn.exists && turn.isHittable,
+      "\(message). '\(prefix)' exists: \(turn.exists).\nTree was:\n\(app.debugDescription)")
+  }
+
+  @MainActor
+  private func requireGone(
+    _ app: XCUIApplication, _ element: XCUIElement, _ message: String,
+    timeout: TimeInterval = 15
+  ) {
+    let gone = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == false"), object: element)
+    XCTAssertEqual(
+      XCTWaiter().wait(for: [gone], timeout: timeout), .completed,
+      "\(message)\nTree was:\n\(app.debugDescription)")
+  }
 
   /// The software keyboard's search key, or a typed return when there is no software keyboard.
   @MainActor

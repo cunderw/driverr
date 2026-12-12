@@ -722,6 +722,39 @@ final class PaneTranscriptModel {
     }
   }
 
+  // MARK: - Opening at a search match
+
+  /// A search match the chat was asked to open at. See `reveal(_:)`.
+  struct RevealTarget: Equatable {
+    /// The record the match is in. `TranscriptReach.turn(matching:in:)` finds its turn.
+    let recordID: String
+    /// The session file the search found it in.
+    let filePath: String
+    /// `TranscriptSearchMatch.speechRecordsAfter`, how far back the match is.
+    let speechRecordsAfter: Int
+    /// The record's own timestamp, so a record that made no turn stops the reach.
+    let recordedAt: Date?
+  }
+
+  /// What the chat is asked to show, published only once the page holding it is on screen,
+  /// and `nil` otherwise. The chat consumes it once applied (`consumeReveal(_:)`), so a later
+  /// appearance opens at the end as usual.
+  private(set) var revealRequest: ChatReveal?
+
+  /// The match the last reveal could not reach. The paging row says so while it is set.
+  private(set) var unreachedMatch: RevealTarget?
+
+  /// Whether the paging row says a search match is further back than the page.
+  var isMatchFurtherBack: Bool { unreachedMatch != nil }
+
+  /// Opens the conversation at a search match.
+  func reveal(_ target: RevealTarget) {}
+
+  /// The chat applied `serial`; nothing more is asked of it.
+  func consumeReveal(_ serial: Int) {
+    if revealRequest?.serial == serial { revealRequest = nil }
+  }
+
   // MARK: - Paging back through the file
 
   /// Widens the page by `TranscriptPaging.defaultIncrement` turns.

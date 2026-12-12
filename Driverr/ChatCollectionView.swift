@@ -82,6 +82,25 @@ struct ChatReaderState: Equatable {
   var isNearStart = false
 }
 
+/// A search result's request of the scroll position: hold this item at the top of the visible
+/// region.
+///
+/// `PaneTranscriptModel` publishes it only once the page holding the turn has landed, because an
+/// anchor the snapshot does not hold leaves the offset alone. `serial` is unique across every
+/// model in the process, because one coordinator survives a pane switch and two panes can hold
+/// the same turn ids. The coordinator acts on a new serial, once.
+struct ChatReveal: Equatable {
+  enum Place: Equatable {
+    /// The matched turn.
+    case turn(TranscriptTurn.ID)
+    /// The top of the page, where the paging row says the match is further back.
+    case startOfPage
+  }
+
+  let serial: Int
+  let place: Place
+}
+
 /// What the provenance row draws from. Its own value, not part of `ChatRowInputs`, because the
 /// file's age and the context count change on most polls, and a change there must reconfigure
 /// only that row, not every cell under the reader's finger.
@@ -121,6 +140,8 @@ struct ChatRowInputs: Equatable {
   var isPagingBack: Bool
   var pagingError: String?
   var activity: ChatActivity?
+  /// Whether the paging row says a search match is further back than the page.
+  var isMatchFurtherBack = false
 }
 
 /// The chat's scroll position, with one writer and one reader.
@@ -177,6 +198,11 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
   /// looks like a turn growing at the end, and only `PaneChatView` knows the reader asked for
   /// it. See `ChatReaderPlace.Event.rowExpansionChanged`.
   var expansionToken: Int
+  /// A search result's request, or `nil`. Acted on once per serial, after `jumpToken`, so a
+  /// jump in the same update cannot undo it. See `Coordinator.take(jumped:reveal:)`.
+  var reveal: ChatReveal? = nil
+  /// Told a run-loop turn after a reveal is applied, so the owner can consume it.
+  var onRevealApplied: (ChatReveal) -> Void = { _ in }
   /// `.immediately` (`.onDrag`) in the collapsed landscape composer, `.interactively`
   /// (`.interactive`) everywhere else.
   var dismissesKeyboardImmediately: Bool
@@ -218,6 +244,7 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     coordinator.onReaderState = onReaderState
     coordinator.onScrollGeometry = onScrollGeometry
     coordinator.onPlaceChange = onPlaceChange
+    coordinator.onRevealApplied = onRevealApplied
     let view = Self.makeCollection(wiredTo: coordinator)
     view.accessibilityIdentifier = accessibilityIdentifier
     view.keyboardDismissMode = dismissesKeyboardImmediately ? .onDrag : .interactive
@@ -228,6 +255,10 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     coordinator.apply(
       turns: turns, provenance: provenance, showsPaging: showsPaging,
       showsActivity: showsActivity, replyAfter: replyAfter, inputs: rowInputs)
+    // A reveal published before the chat existed: a cold pane opens only once its page has
+    // landed, and that page is the one holding the turn. `jumpToken` was recorded as seen
+    // above, so nothing jumps.
+    coordinator.take(jumped: false, reveal: reveal)
     return view
   }
 
@@ -355,6 +386,7 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     coordinator.onReaderState = onReaderState
     coordinator.onScrollGeometry = onScrollGeometry
     coordinator.onPlaceChange = onPlaceChange
+    coordinator.onRevealApplied = onRevealApplied
     view.keyboardDismissMode = dismissesKeyboardImmediately ? .onDrag : .interactive
     coordinator.visibleHeight = visibleHeight
     coordinator.topExtension = topExtension
@@ -370,11 +402,11 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
       reconfiguringEverything: themeChanged
     )
     // Acted on the change, not the value, so a rebuild carrying the same token does not
-    // scroll a reader who has since scrolled back.
-    if coordinator.jumpToken != jumpToken {
-      coordinator.jumpToken = jumpToken
-      coordinator.followLatest()
-    }
+    // scroll a reader who has since scrolled back. After the snapshot, so a reveal's turn is in
+    // the data source.
+    let jumped = coordinator.jumpToken != jumpToken
+    coordinator.jumpToken = jumpToken
+    coordinator.take(jumped: jumped, reveal: reveal)
     // After the snapshot, before the growth is laid out. `apply(…)` has reconfigured the cell,
     // but it is sized on the next pass, so `currentAnchor()` still reads the pre-growth
     // layout and records what the reader was looking at.
@@ -542,6 +574,26 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// growth. `ChatReaderPlace` holds the rule.
     func holdPlaceForExpansion() {
       place = place.applying(.rowExpansionChanged(currentAnchor()))
+    }
+
+    // MARK: - A search result
+
+    /// Told a run-loop turn after a reveal is applied. See `ChatCollectionView.onRevealApplied`.
+    var onRevealApplied: (ChatReveal) -> Void = { _ in }
+
+    /// The serial of the last reveal acted on, so a rebuild carrying the same request does not
+    /// move a reader who has since scrolled.
+    private(set) var revealSerial: Int?
+
+    /// A jump and a reveal from one update, in that order.
+    ///
+    /// **The reveal goes last.** On iPad a result on another pane of the open host is a pane
+    /// switch, which bumps `jumpToken`, and the model can publish the reveal in the same update
+    /// when the page already holds the turn. Applied first, the reveal would be undone by the
+    /// jump. A bump in a later update is `PaneChatView`'s to hold off; see its pane-switch
+    /// `onChange`.
+    func take(jumped: Bool, reveal: ChatReveal?) {
+      if jumped { followLatest() }
     }
 
     // MARK: - The snapshot

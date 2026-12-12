@@ -338,8 +338,9 @@ extension TranscriptSearchModel {
 }
 
 extension TerminalPresenter {
-  /// A search result opens its pane on the chat, and the pane remembers chat, as Reply does.
-  /// The composer is not focused: the reader came to read.
+  /// A search result opens its pane on the chat at the matching turn, and the pane remembers
+  /// chat, as Reply does. The composer is not focused: the reader came to read, and focusing it
+  /// would jump to the newest turn.
   ///
   /// Through the pane switcher's cross-host pick, which does nothing for a host whose link
   /// has gone since the search. `show(.chat)` first, because it switches only a pane not
@@ -352,5 +353,14 @@ extension TerminalPresenter {
     else { return }
     scene.show(.chat)
     scene.model.surfaces.remember(.chat, for: hit.paneID)
+    // The pane's own model, the one its chat reads (`TerminalScreen`). `reportedTree`, because
+    // this holds a pane open (CLAUDE.md).
+    guard let pane = scene.model.session?.reportedTree.pane(id: hit.paneID),
+      let transcripts = scene.model.transcripts
+    else { return }
+    transcripts.model(for: pane).reveal(
+      PaneTranscriptModel.RevealTarget(
+        recordID: hit.match.recordID, filePath: hit.filePath,
+        speechRecordsAfter: hit.match.speechRecordsAfter, recordedAt: hit.match.timestamp))
   }
 }
