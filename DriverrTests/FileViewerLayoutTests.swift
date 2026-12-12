@@ -60,13 +60,16 @@ struct FileViewerLayoutTests {
   /// characters than a line of spaces. Its end must still scroll into view.
   ///
   /// Ten tabs then 40 letters: 50 characters, but 80 columns at a tab width of 4. The
-  /// widest line of spaces is 60 characters.
+  /// widest line of spaces is 60 characters. The tab line is line 200 of 300, far below
+  /// the rows the lazy stack builds at the top, so only the measured width can account
+  /// for it.
   @Test("a tab-indented line is as wide as it is drawn")
   func aTabIndentedLineScrollsIntoView() async throws {
     let path = "/Users/dev/tabs.go"
     let tabbed = String(repeating: "\t", count: 10) + String(repeating: "b", count: 40)
-    let spaced = Array(repeating: String(repeating: "a", count: 60), count: 30)
-    let host = FakeFileHost(home: "/Users/dev", files: [path: ([tabbed] + spaced).joined(separator: "\n") + "\n"])
+    var lines = Array(repeating: String(repeating: "a", count: 60), count: 299)
+    lines.insert(tabbed, at: 199)
+    let host = FakeFileHost(home: "/Users/dev", files: [path: lines.joined(separator: "\n") + "\n"])
     let model = FileViewerModel(
       request: FileViewRequest(paneID: "w1:p2", path: path, shownPath: "tabs.go", edit: nil),
       hostName: "box",
