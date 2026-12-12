@@ -182,18 +182,18 @@ extension PortPreviewModelTests {
   @Test("a reopen with the host not connected says the way back, with no Reload")
   func aReopenWithNoLinkSaysTheWayBack() async throws {
     let transport = try await connectedTransport()
-    var linked = true
+    let link = Link()
     let model = PortPreviewModel(
       hostName: "Desk",
       port: 3000,
       openForward: { port in
-        guard linked else { throw AppError.notConnected(host: "Desk") }
+        guard link.isUp else { throw AppError.notConnected(host: "Desk") }
         return try await PortForwarder.open(port: port, over: transport)
       }
     )
     await model.open()
     await model.suspend()
-    linked = false
+    link.isUp = false
     await model.reopen()
     #expect(model.notice?.offersReload == false)
     #expect(model.notice?.text.contains("Tap Done, then reconnect.") == true)
@@ -259,6 +259,13 @@ extension PortPreviewModelTests {
     #expect(model.notice == .init(text: refusal.errorDescription!, offersReload: true))
     #expect(model.phase == .showing)
   }
+}
+
+/// Whether the host is connected, changed after the closure that reads it is made. A box,
+/// because a captured `var` mutated after capture by a sendable closure is a warning.
+@MainActor
+private final class Link {
+  var isUp = true
 }
 
 @MainActor
