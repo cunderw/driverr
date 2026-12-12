@@ -126,9 +126,10 @@ struct PortForwardTests {
     await target.stop()
   }
 
-  /// Issue #210. A parallel test can own the freed loopback port by the time the check runs,
-  /// so "refuses new clients" has to be read off the forwarder, not off whether a connect to
-  /// that port succeeds. The stand-in listener makes that neighbour certain.
+  /// Issue #210. "Refuses new clients" must be read off the forwarder, not off whether a
+  /// connect to its old port fails. A connect there can succeed for reasons outside the
+  /// forwarder. The stand-in listener is one such reason, made certain. It does not claim to
+  /// be the hosted failure's cause, which is not established.
   @Test("a closed forwarder still reads as closed when something else listens on its old port")
   func closeIsCheckedOnTheForwarderNotThePort() async throws {
     let target = try await TCPTarget.start(.echo)
