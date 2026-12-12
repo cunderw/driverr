@@ -411,6 +411,9 @@ final class TerminalSceneModel {
   private(set) var isShowingSubagentSheet = false
   /// Whether the Settings sheet the pane menu opens is up. Here for the reason above.
   private(set) var isShowingSettings = false
+  /// The file the chat asked to show read-only, or `nil`. Here for the reason above, which
+  /// also covers the phone's pushed sub-agent chat.
+  private(set) var fileViewing: FileViewRequest?
   /// Whether the system Photos picker is up. `PhotosPicker` presents, so it attaches at the
   /// root beside `TerminalSceneSheets`, not in the composer bar, for the reason above.
   private(set) var isShowingPhotoPicker = false
@@ -526,6 +529,18 @@ final class TerminalSceneModel {
   func hideSubagentSheet() {
     guard isShowingSubagentSheet else { return }
     isShowingSubagentSheet = false
+  }
+
+  /// Opens the file viewer over the scene.
+  func showFile(_ request: FileViewRequest) {
+    fileViewing = request
+  }
+
+  /// Closes the file viewer. Idempotent, like `hidePaneSheet()`. Asks for no keyboard: the
+  /// viewer opens only from the chat, so no terminal is waiting for focus under it.
+  func hideFile() {
+    guard fileViewing != nil else { return }
+    fileViewing = nil
   }
 
   /// Opens Settings over the scene.
@@ -741,6 +756,7 @@ final class TerminalSceneModel {
     isShowingPaneSheet = false
     isShowingSubagentSheet = false
     isShowingSettings = false
+    fileViewing = nil
     paneThumbnails?.close()
     reconnectWork?.cancel()
     reconnectWork = nil

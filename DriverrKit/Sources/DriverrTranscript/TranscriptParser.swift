@@ -270,7 +270,8 @@ enum TranscriptParser {
                 questions: replyQuestions(of: block, answers: block.id.flatMap { asked[$0] }),
                 task: block.input?.runsInBackground == true
                   ? backgroundProgress(of: block.id, at: at, answers: answers, ends: ends) : nil,
-                edit: fileEdit(of: block)
+                edit: fileEdit(of: block),
+                filePath: filePath(of: block)
               )
             )
             run?.lastCallHasIdentifier = block.id?.isEmpty == false
@@ -1185,6 +1186,15 @@ enum TranscriptParser {
     default:
       return nil
     }
+  }
+
+  /// The file a call names, from `file_path` or `notebook_path`, or `nil`.
+  ///
+  /// Not `path`: `Grep` and `Glob` take a folder there, and a folder opened as a file only
+  /// fails.
+  static func filePath(of block: ClaudeBlock) -> String? {
+    guard let input = block.input else { return nil }
+    return nonEmpty(input["file_path"]) ?? nonEmpty(input["notebook_path"])
   }
 
   /// A short name for what a tool call was about, or `nil`.

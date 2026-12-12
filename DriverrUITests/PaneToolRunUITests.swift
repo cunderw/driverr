@@ -389,4 +389,43 @@ final class PaneToolRunUITests: XCTestCase {
     requireGone(
       app, "\(finished).call.3", "The cards show while the run stays closed, three rows named")
   }
+
+  /// A tap on an edit's card opens its file read-only at the edit, and a tap on a call row
+  /// that names a file opens that file. Both through the scene's sheet at the window's root.
+  ///
+  /// The wiring only: what is read, where the edit is and what the viewer says are
+  /// `FileExcerptTests` and `FileViewerModelTests`, and where the lines rest is
+  /// `FileViewerLayoutTests`. The reads are slow, as on a real link, so the sheet is up before
+  /// its lines.
+  func testAnEditCardOpensItsFileAtTheEdit() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = connectedHostApp([
+      "-uiTestingEditTranscript", "-uiTestingSlowTranscript", "-uiTestingSlowFileRead",
+    ])
+    require(app, "session.workspace", "Expected the session tree")
+    let chat = openChat(app)
+    let session = "3f8c1d20-0000-4000-8000-000000000002"
+
+    // The pending edit has not reached `docs/index.md`, so the viewer finds its old line.
+    let pending = require(
+      app, "pane.chat.turn.tools.\(session)-3.edit.0", "Expected the pending Edit's diff")
+    pending.tap()
+    let done = require(app, "file.viewer.done", "A tap on the edit card must open the file viewer")
+    let located = require(app, "file.viewer.line.3", "Expected the file's lines to arrive")
+    XCTAssertTrue(located.isHittable, "The edited line must be on screen.\nTree was:\n\(app.debugDescription)")
+    XCTAssertEqual(located.value as? String, "edited", "The edited line is marked")
+    done.tap()
+    requireGone(app, "file.viewer.done", "Done must close the viewer")
+
+    // The finished run's newest calls, closed: Edit, MultiEdit, Write. The Edit's row opens
+    // `pool.rs`, scrolled down to the edit at line 69.
+    let row = call(app, runID: "\(session)-1", 0)
+    scrollBackTo(row, in: chat)
+    row.tap()
+    require(app, "file.viewer.done", "A tap on a call row that names a file must open it")
+    let edited = require(app, "file.viewer.line.69", "Expected pool.rs to open at its edit")
+    XCTAssertTrue(edited.isHittable, "The viewer must scroll to the edit.\nTree was:\n\(app.debugDescription)")
+    element(app, "file.viewer.done").tap()
+    requireGone(app, "file.viewer.done", "Done must close the viewer")
+  }
 }

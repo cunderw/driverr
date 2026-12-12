@@ -354,6 +354,7 @@ struct AppEnvironment {
       // A listing goes to the folder fixture and anything else to the key fixture.
       makeHostCommandRunner: { _ in
         { command in
+          if let file = try await fileFixture.run(command) { return file }
           if let listing = directoryFixture.answer(command) { return listing }
           return try await keyFixture.run(command)
         }
@@ -2139,22 +2140,24 @@ struct AppEnvironment {
       .init(speaker: .human, text: "make the pool async and write it a README", secondsAgo: 600),
       .init(
         speaker: .tools([
-          ToolCall(name: "Read", target: "pool.rs", outcome: .succeeded),
+          // A whole path, so the row opens the file. It still shows `pool.rs`.
+          ToolCall(name: "Read", target: "/Users/dev/dev/driverr/src/pool.rs", outcome: .succeeded),
           ToolCall(
             name: "Edit", target: "pool.rs", outcome: .succeeded,
             edit: FileEdit(
               filePath: "/Users/dev/dev/driverr/src/pool.rs",
               change: .replacements([
                 .init(
+                  // Indented as in `impl Pool`, so the file viewer finds it in `fileFixture`.
                   old: """
-                    pub fn acquire(&self) -> Connection {
-                        self.wait_for_slot()
-                    }
+                        pub fn acquire(&self) -> Connection {
+                            self.wait_for_slot()
+                        }
                     """,
                   new: """
-                    pub async fn acquire(&self) -> Connection {
-                        self.wait_for_slot().await
-                    }
+                        pub async fn acquire(&self) -> Connection {
+                            self.wait_for_slot().await
+                        }
                     """)
               ]))),
           ToolCall(
@@ -2194,7 +2197,7 @@ struct AppEnvironment {
   )
 
   /// Forty lines, so the `Write` card is longer than it draws collapsed.
-  private static let poolReadme = (["# pool", "", "An async connection pool.", ""]
+  static let poolReadme = (["# pool", "", "An async connection pool.", ""]
     + (1...36).map { "Note \($0): the guard is dropped before every await." })
     .joined(separator: "\n") + "\n"
 

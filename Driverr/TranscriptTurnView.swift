@@ -53,8 +53,12 @@ struct TranscriptTurnView: View {
   var isEditExpanded: (Int) -> Bool = { _ in false }
   /// Expands or collapses the edit card for the call at this position in the run.
   var onToggleEdit: (Int) -> Void = { _ in }
-  /// The pane's working directory, which an edit card's path is shown relative to.
+  /// The pane's working directory, which an edit card's path is shown relative to, and a
+  /// relative path is opened against.
   var paneDirectory: String? = nil
+  /// Opens a file in the file viewer: the path, already resolved, and the edit to find in it.
+  /// `nil` where there is no viewer, and no card or row is then tappable.
+  var onOpenFile: ((String, FileEdit?) -> Void)? = nil
 
   /// How many lines of a bounded (not newest, not expanded) turn are drawn before `Show all`.
   /// Compared against measured wrapped lines, not source lines.
@@ -75,7 +79,8 @@ struct TranscriptTurnView: View {
           contentWidth: estimatedContentWidth,
           paneDirectory: paneDirectory,
           isExpanded: isEditExpanded,
-          onToggle: onToggleEdit
+          onToggle: onToggleEdit,
+          open: { edit in opener(edit.filePath, edit) }
         )
       }
       // The answered questions, under the run that asked, because at rest the question
@@ -379,7 +384,10 @@ struct TranscriptTurnView: View {
       isExpanded: isExpanded,
       identifier: identifier,
       initialWidth: estimatedContentWidth,
-      onToggleExpand: onToggleExpand
+      onToggleExpand: onToggleExpand,
+      // A patch in the message opens its file at the first hunk.
+      openDiff: onOpenFile == nil
+        ? nil : { diff in opener(diff.filePath, FileEdit(firstHunkOf: diff)) }
     )
   }
 
@@ -524,28 +532,15 @@ struct TranscriptTurnView: View {
         .padding(.bottom, 3)
       // By position, because a run can repeat a call.
       ForEach(Array(calls.enumerated()), id: \.offset) { index, call in
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(call.displayName)
-            .font(.caption2.monospaced().weight(.semibold))
-          if let target = call.target, !target.isEmpty {
-            Text(target)
-              .font(.caption2.monospaced())
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-          }
-          Spacer(minLength: 0)
-          // A background command's state. No tap-through: it has no transcript.
-          if let task = call.task {
-            taskLabel(task)
-          }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-          call.task.map { "\(call.accessibilityLabel), \(spokenTask($0))" }
-            ?? call.accessibilityLabel)
-        // Numbered, so tests can count the rows.
-        .accessibilityIdentifier("pane.chat.turn.tools.\(runID).call.\(index)")
+        let opens = opener(call.filePath ?? call.edit?.filePath, call.edit)
+        callRow(call, opens: opens)
+          .accessibilityElement(children: .ignore)
+          .accessibilityAddTraits(opens == nil ? [] : .isButton)
+          .accessibilityLabel(
+            call.task.map { "\(call.accessibilityLabel), \(spokenTask($0))" }
+              ?? call.accessibilityLabel)
+          // Numbered, so tests can count the rows.
+          .accessibilityIdentifier("pane.chat.turn.tools.\(runID).call.\(index)")
       }
       if let trailing {
         Text(trailing)
@@ -555,6 +550,48 @@ struct TranscriptTurnView: View {
           .accessibilityIdentifier("pane.chat.turn.tools.\(runID).\(trailingName)")
       }
     }
+  }
+
+  /// One call's row: a plain button that opens its file when it names one that resolves.
+  @ViewBuilder
+  private func callRow(_ call: ToolCall, opens: (() -> Void)?) -> some View {
+    if let opens {
+      Button(action: opens) {
+        callRowContent(call)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    } else {
+      callRowContent(call)
+    }
+  }
+
+  private func callRowContent(_ call: ToolCall) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Text(call.displayName)
+        .font(.caption2.monospaced().weight(.semibold))
+      if let target = call.target, !target.isEmpty {
+        Text(target)
+          .font(.caption2.monospaced())
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+      }
+      Spacer(minLength: 0)
+      // A background command's state. No tap-through: it has no transcript.
+      if let task = call.task {
+        taskLabel(task)
+      }
+    }
+  }
+
+  /// What opens `path` in the file viewer, or `nil` when there is no viewer or the path does
+  /// not resolve. See `FileReference.resolve(path:paneDirectory:)`.
+  private func opener(_ path: String?, _ edit: FileEdit?) -> (() -> Void)? {
+    guard let onOpenFile, let path,
+      let resolved = FileReference.resolve(path: path, paneDirectory: paneDirectory)
+    else { return nil }
+    return { onOpenFile(resolved, edit) }
   }
 
   private func openState(_ isOpen: Bool) -> String {
@@ -625,13 +662,17 @@ private struct MeasuredTurnBody: View {
   /// `TranscriptTurnView.estimatedContentWidth`.
   let initialWidth: CGFloat
   let onToggleExpand: () -> Void
+  /// See `TranscriptMarkdownView.openDiff`.
+  let openDiff: ((TranscriptDiff) -> (() -> Void)?)?
 
   @State private var width: CGFloat
 
   init(
     render: TranscriptTurnRender, isBounded: Bool, lineLimit: Int, isExpanded: Bool,
-    identifier: String, initialWidth: CGFloat, onToggleExpand: @escaping () -> Void
+    identifier: String, initialWidth: CGFloat, onToggleExpand: @escaping () -> Void,
+    openDiff: ((TranscriptDiff) -> (() -> Void)?)? = nil
   ) {
+    self.openDiff = openDiff
     self.render = render
     self.isBounded = isBounded
     self.lineLimit = lineLimit
@@ -649,7 +690,8 @@ private struct MeasuredTurnBody: View {
       ? TranscriptMarkdown.allowances(forLineCounts: counts, budget: lineLimit) : nil
 
     VStack(alignment: .leading, spacing: 4) {
-      TranscriptMarkdownView(render: render, allowances: allowances, contentWidth: width)
+      TranscriptMarkdownView(
+        render: render, allowances: allowances, contentWidth: width, openDiff: openDiff)
         // **One element for the whole turn.** UI tests count turns, read labels and measure
         // `frame.maxY` by this identifier, and need exactly one element spanning the body.
         // It is also one thing somebody said, for a screen reader.

@@ -152,4 +152,30 @@ struct TranscriptFileEditTests {
           name: "Write", target: "a.rs", outcome: .pending, questions: call.questions,
           task: call.task, edit: edit))
   }
+
+  // MARK: - The file a call names
+
+  @Test(
+    "Read, Edit, Write and NotebookEdit name their file, as the call gave it",
+    arguments: [
+      ("Read", #"{"file_path":"/src/pool.rs"}"#, "/src/pool.rs"),
+      ("Edit", #"{"file_path":"src/pool.rs","old_string":"a","new_string":"b"}"#, "src/pool.rs"),
+      ("Write", #"{"file_path":"~/notes.md","content":"x"}"#, "~/notes.md"),
+      ("NotebookEdit", #"{"notebook_path":"/nb/a.ipynb","new_source":"x"}"#, "/nb/a.ipynb"),
+    ])
+  func filePath(name: String, input: String, path: String) throws {
+    #expect(try call(name, input: input).filePath == path)
+  }
+
+  @Test("A Grep's or a Glob's `path` is a folder, so it names no file")
+  func searchPathIsNotAFile() throws {
+    #expect(try call("Grep", input: #"{"pattern":"acquire","path":"/src"}"#).filePath == nil)
+    #expect(try call("Glob", input: #"{"pattern":"*.rs","path":"/src"}"#).filePath == nil)
+  }
+
+  @Test("A call with no input names no file")
+  func noInput() throws {
+    #expect(try call("Bash", input: #"{"command":"ls"}"#).filePath == nil)
+    #expect(try call("Read", input: #"{"file_path":""}"#).filePath == nil)
+  }
 }

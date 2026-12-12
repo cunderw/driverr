@@ -3333,6 +3333,29 @@ struct TerminalSceneModelTests {
     #expect(!scene.isShowingSubagentSheet)
   }
 
+  /// Raised by a tap on a file in the chat and lowered by Done. Leaving the scene lowers it
+  /// too, so a return does not find the file still up.
+  @Test("the file viewer's request rises and falls, and leaving the scene lowers it")
+  func fileViewerRequest() async throws {
+    let control = FakeControl()
+    let (scene, _) = await makeScene(herdr: control, responder: Self.everythingPaints)
+    scene.start()
+    await scene.settle()
+
+    let request = FileViewRequest(paneID: "w1:p1", path: "~/a.rs", shownPath: "a.rs", edit: nil)
+    #expect(scene.fileViewing == nil)
+    scene.showFile(request)
+    #expect(scene.fileViewing == request)
+    scene.hideFile()
+    #expect(scene.fileViewing == nil)
+    scene.hideFile()
+    #expect(scene.fileViewing == nil, "a second close is harmless")
+
+    scene.showFile(request)
+    scene.close()
+    #expect(scene.fileViewing == nil)
+  }
+
   @Test("closing the pane sheet stops the reads and asks the terminal for the keyboard back")
   func closingThePaneSheetStopsTheReads() async throws {
     // Without the keyboard bump, the terminal underneath looks focused and swallows every

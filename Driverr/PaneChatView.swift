@@ -297,6 +297,9 @@ struct PaneChatView: View {
   @Environment(\.scenePhase) private var scenePhase
   /// The theme's accent. Never `Color.accentColor`, which ignores `.tint`.
   @Environment(\.themeAccent) private var themeAccent
+  /// The presenter whose scene owns the file viewer. Reaches here because a push is not a
+  /// presentation.
+  @Environment(\.terminalPresenter) private var presenter
   /// Read only to pass across `ChatCollectionView`'s hosting boundary: a
   /// `UIHostingConfiguration`'s content is a separate hierarchy that does not inherit it.
   @Environment(\.themeAccentForeground) private var themeAccentForeground
@@ -790,6 +793,22 @@ struct PaneChatView: View {
     return model.transcript?.turns.last { $0.toolRun != nil }?.id
   }
 
+  /// Opens a file the chat named in the scene's file viewer, which the root presents
+  /// (`TerminalSceneSheets`), over the phone's push and the iPad's detail column alike.
+  ///
+  /// Keyboard down first, as the image viewer does, so the composer does not hold it under
+  /// the sheet.
+  private func openFile(_ path: String, edit: FileEdit?) {
+    UIApplication.shared.sendAction(
+      #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    presenter.request?.scene.showFile(
+      FileViewRequest(
+        paneID: model.pane.id,
+        path: path,
+        shownPath: FileEdit.displayPath(path, paneDirectory: model.pane.directory),
+        edit: edit))
+  }
+
   /// One turn, with everything `TranscriptTurnView` needs to draw it.
   private func turnRow(at index: Int, in transcript: Transcript) -> some View {
     let turn = transcript.turns[index]
@@ -831,7 +850,8 @@ struct PaneChatView: View {
       onToggleEdit: { index in
         toggleExpand(FileEdit.expansionKey(turnID: turn.id, callIndex: index))
       },
-      paneDirectory: model.pane.directory
+      paneDirectory: model.pane.directory,
+      onOpenFile: { path, edit in openFile(path, edit: edit) }
     )
     // Whether `@AccessibilityFocusState` reaches across a `UIHostingConfiguration` cannot be
     // tested in-process (see `HostedProbe`), so it is kept rather than replaced by an equally
