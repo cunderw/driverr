@@ -661,6 +661,18 @@ struct PendingToolCallTests {
     #expect(pending.outcome == .pending)
   }
 
+  /// The prompt's own id, so a notification's Approve can tell this prompt from the next one
+  /// on the same pane. See `PermissionPromptCard.promptWitness`.
+  @Test("a pending call carries the tool_use id it was written with")
+  func pendingCallCarriesItsID() throws {
+    let page = transcript([
+      Fixture.human("run the tests", uuid: "h"),
+      Fixture.toolUse("Bash", input: #"{"description":"cargo test"}"#, id: "toolu_1", uuid: "x1"),
+      Fixture.resultsScanned,
+    ])
+    #expect(try #require(page.pendingToolCall).callID == "toolu_1")
+  }
+
   @Test("a tail call whose result came back is not pending")
   func tailCallAnswered() {
     let page = transcript([

@@ -86,6 +86,10 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
   /// The SSH server answers a refused connection and a server that forbids forwarding
   /// (`AllowTcpForwarding no`) with the same channel-open failure, so the sentence names both.
   case portUnreachable(host: String, port: Int)
+  /// An Approve or Deny from a notification found, on a fresh read just before sending, that
+  /// the pane is no longer waiting on the prompt the card showed. Nothing was sent. See
+  /// `PermissionPromptCard.verdict(for:pane:transcript:screen:)`.
+  case promptNoLongerWaiting
   case cancelled
 
   public var errorDescription: String? {
@@ -148,6 +152,8 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
       "The question on the agent's screen changed, so nothing was sent. Open \(TranscriptNotice.showScreenTitle) to check it."
     case let .portUnreachable(host, port):
       "Nothing on \(host) accepted a connection on port \(port), or the host does not allow port forwarding."
+    case .promptNoLongerWaiting:
+      "The agent is no longer waiting on the prompt you answered, so nothing was sent. Check the chat before you answer again."
     case .cancelled:
       "Cancelled."
     }
@@ -185,6 +191,9 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
     case .screenQuestionChanged: false
     // A dev server that was still starting may be up on the next try.
     case .portUnreachable: true
+    // The answer was for a prompt that has gone. Sending it again would answer whatever is
+    // there now.
+    case .promptNoLongerWaiting: false
     }
   }
 }

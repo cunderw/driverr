@@ -52,6 +52,10 @@ public struct ToolCall: Hashable, Sendable {
   /// `nil`. Never a `path`, which is a folder for `Grep` and `Glob`. The chat opens it in the
   /// file viewer; `FileReference` resolves a relative one.
   public let filePath: String?
+  /// The agent's own id for this call: Claude's `tool_use.id`, Codex's `call_id`. `nil` for a
+  /// call read off the screen and for a record that carried none. It tells one waiting prompt
+  /// from the next on the same pane; see `PermissionPromptCard.promptWitness`.
+  public let callID: String?
 
   public init(
     name: String,
@@ -60,7 +64,8 @@ public struct ToolCall: Hashable, Sendable {
     questions: [PendingQuestion] = [],
     task: TaskProgress? = nil,
     edit: FileEdit? = nil,
-    filePath: String? = nil
+    filePath: String? = nil,
+    callID: String? = nil
   ) {
     self.name = name
     self.target = target
@@ -69,6 +74,7 @@ public struct ToolCall: Hashable, Sendable {
     self.task = task
     self.edit = edit
     self.filePath = filePath
+    self.callID = callID
   }
 
   /// This call with another outcome and everything else kept, for a parse that learns the
@@ -76,7 +82,7 @@ public struct ToolCall: Hashable, Sendable {
   public func with(outcome: Outcome) -> ToolCall {
     ToolCall(
       name: name, target: target, outcome: outcome, questions: questions, task: task, edit: edit,
-      filePath: filePath
+      filePath: filePath, callID: callID
     )
   }
 }

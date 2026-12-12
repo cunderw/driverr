@@ -305,6 +305,20 @@ struct CodexParserTests {
     #expect(page.turns.compactMap(\.toolRun).flatMap(\.calls).first?.outcome == .pending)
   }
 
+  /// The pending call is rebuilt with its new outcome, and must keep the id through it.
+  @Test("a pending exec_command call keeps its call_id")
+  func pendingExecCommandKeepsItsCallID() {
+    let page = TranscriptParser.codexPage(
+      from: [
+        CodexFixture.execCommandToolCall(command: "sleep 30", callID: "call_7"),
+        CodexFixture.execOutcomesScanned,
+      ].joined(separator: "\n")
+    )
+    let call = page.turns.compactMap(\.toolRun).flatMap(\.calls).first
+    #expect(call?.outcome == .pending)
+    #expect(call?.callID == "call_7")
+  }
+
   @Test("a trailing bare-shell call never turns pending, whatever the page scanned")
   func trailingBareShellCallStaysUnknownNeverPending() {
     let page = TranscriptParser.codexPage(

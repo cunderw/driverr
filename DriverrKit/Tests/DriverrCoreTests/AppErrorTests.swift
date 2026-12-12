@@ -90,6 +90,7 @@ struct AppErrorTests {
       .herdrResponseUnreadable,
       .transcriptUnreadable(reason: "gone"),
       .screenQuestionChanged,
+      .promptNoLongerWaiting,
       .cancelled,
     ]
     for error in cases {
