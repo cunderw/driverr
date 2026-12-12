@@ -749,7 +749,7 @@ final class PaneTranscriptModel {
 
   /// Whether the reveal in flight may still be published. `abandonReveal()` clears it, so a
   /// reach that lands after the reader left opens nothing later.
-  private var isRevealWanted = false
+  private(set) var isRevealWanted = false
 
   /// What the chat is asked to show, published only once the page holding it is on screen,
   /// and `nil` otherwise. The chat consumes it once applied (`consumeReveal(_:)`), so a later
@@ -897,11 +897,17 @@ final class PaneTranscriptModel {
 
   /// The reader left the chat. A reveal not yet applied is dropped, and one still being
   /// reached lands its page but publishes nothing, so a later open of the pane starts at the
-  /// end and its pane switches jump as usual. The paging row's note goes with it.
+  /// end and its pane switches jump as usual. The paging row's note and the bold match go
+  /// with it.
+  ///
+  /// Called when the chat leaves the screen (`PaneChatView`) and when the scene switches to
+  /// another pane (`TerminalSceneModel.select(_:)`), where the chat view stays and only its
+  /// model changes.
   func abandonReveal() {
     isRevealWanted = false
     revealRequest = nil
     unreachedMatch = nil
+    matchEmphasis = nil
   }
 
   // MARK: - Paging back through the file

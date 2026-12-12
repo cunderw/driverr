@@ -1776,12 +1776,13 @@ struct PaneTranscriptModelTests {
   func aRevealLeftBeforeItLandedIsDropped() async throws {
     let model = PaneTranscriptModel(
       pane: pane(), reader: TranscriptReader(run: recordBoundedHost(numberedRecords(100))))
-    model.reveal(target("r10", after: 5))
+    model.reveal(target("r10", after: 5, query: TranscriptSearchQuery("turn 10")))
     model.abandonReveal()
     await settled(model)
     #expect(model.transcript?.turns.contains { $0.id == "r10" } == true)
     #expect(model.revealRequest == nil)
     #expect(!model.isMatchFurtherBack)
+    #expect(model.matchEmphasis == nil, "no turn was revealed, so none is bold")
   }
 
   @Test("a reveal published and never shown is dropped when the reader leaves")
@@ -1797,6 +1798,24 @@ struct PaneTranscriptModelTests {
     model.abandonReveal()
     #expect(model.revealRequest == nil)
     #expect(!model.isMatchFurtherBack)
+    #expect(model.matchEmphasis == nil)
+  }
+
+  /// A reveal that landed and was shown, then the reader left: the turn is not bold on the
+  /// next open, which starts at the end.
+  @Test("a reveal shown and then left takes its bold with it")
+  func aRevealShownAndLeftDropsItsBold() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(numberedRecords(100))))
+    model.loadIfNeeded()
+    await settled(model)
+    let query = try #require(TranscriptSearchQuery("turn 50"))
+    model.reveal(target("r50", after: 49, query: query))
+    let request = try #require(model.revealRequest)
+    model.consumeReveal(request.serial)
+    #expect(model.matchEmphasis == ChatMatchEmphasis(turnID: "r50", query: query))
+    model.abandonReveal()
+    #expect(model.matchEmphasis == nil)
   }
 
   // MARK: - Watching the file grow
