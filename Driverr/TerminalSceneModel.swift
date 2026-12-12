@@ -653,11 +653,20 @@ final class TerminalSceneModel {
   /// `show(_:)` does nothing for a surface memory already holds, and a held controller would
   /// stay up behind the chat.
   func focusComposer() {
-    if case .pane(let id) = current, hasChatSurface(for: current) {
-      show(.chat)
-      model.surfaces.remember(.chat, for: id)
-    }
+    showChat()
     wantsComposerFocus = true
+  }
+
+  /// Puts the pane on its chat side, under either Settings choice, and remembers chat for it.
+  /// The composer is only there, so a notification's answer shows its `Approved`, `Denied`
+  /// or refusal there. Reply does the same and also asks for the keyboard.
+  ///
+  /// Remembered after `show(_:)`, because `show(_:)` does nothing for a surface memory
+  /// already holds, and a held controller would stay up behind the chat.
+  func showChat() {
+    guard case .pane(let id) = current, hasChatSurface(for: current) else { return }
+    show(.chat)
+    model.surfaces.remember(.chat, for: id)
   }
 
   /// Answers once, and then stops answering.

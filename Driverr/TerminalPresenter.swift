@@ -142,6 +142,9 @@ final class TerminalPresenter {
         return
       }
       present(host: host, model: model, target: target)
+      // The answer's verdict draws in the composer, which only the chat has. No keyboard: the
+      // reader asked for an answer, not to type.
+      request?.scene.showChat()
       await model.answerPrompt(answer, card: card, on: pane)
       return
     }

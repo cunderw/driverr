@@ -849,6 +849,47 @@ struct TerminalPresenterTests {
     #expect(composer?.failure == nil)
   }
 
+  /// The verdict, sent or refused, draws in the composer, and only the chat has one.
+  @Test("an answer opens the pane on its chat whatever the first surface says, with no keyboard")
+  func anAnswerOpensOnChat() async throws {
+    let control = FakeControl()
+    let (presenter, _, environment) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    presenter.firstSurface = { .terminal }
+    let card = try await postedCard(environment)
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .deny))
+
+    let scene = try #require(presenter.request).scene
+    #expect(scene.surface == .chat)
+    #expect(!scene.takeComposerFocusRequest())
+  }
+
+  /// Approved at the desk: the command is running, and the file still ends on the same call
+  /// with the same id. Only herdr's status says the pane no longer waits, so the tree must be
+  /// read again, not taken from the connection.
+  @Test("a card for a pane that has stopped waiting, on the same call, sends nothing")
+  func aPaneThatStoppedWaitingIsRefused() async throws {
+    // Blocked for the connection's first read, working from the next one on.
+    let control = FakeControl(script: [FakeControl.seededTree, FakeControl.treeWithAWorkingAsker])
+    let (presenter, registry, environment) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let model = registry.model(for: host, environment: environment)
+    await model.connect(password: "hunter2", persistence: .remember)
+    await model.session?.refresh()
+    let pane = try #require(model.session?.reportedTree.pane(id: "w1:p2"))
+    #expect(pane.agent?.status == .blocked)
+    let card = try #require(await model.permissionPromptCard(for: pane))
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .approve))
+
+    #expect(await control.sent.isEmpty)
+    #expect(
+      model.composers?.existingModel(for: "w1:p2")?.failure == .promptNoLongerWaiting)
+  }
+
   /// The pane went blocked, working and blocked again between the card and the tap. The
   /// connection still holds the first prompt's page, so a cached read would pass the check.
   @Test("a card for a prompt that has since changed sends nothing and says so in the composer")
