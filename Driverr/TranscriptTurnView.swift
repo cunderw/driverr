@@ -815,29 +815,28 @@ enum TurnLineMeasure {
   static func lines(
     of text: AttributedString, width: CGFloat, font: UIFont = .preferredFont(forTextStyle: .body)
   ) -> Int {
-    let body = font
     let measured = NSMutableAttributedString()
     for run in text.runs {
       measured.append(
         NSAttributedString(
           string: String(text[run.range].characters),
-          attributes: [.font: font(for: run.inlinePresentationIntent, body: body)]))
+          attributes: [.font: face(for: run.inlinePresentationIntent, base: font)]))
     }
     let height = measured.boundingRect(
       with: CGSize(width: width, height: .greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading],
       context: nil
     ).height
-    return max(1, Int((height / body.lineHeight).rounded()))
+    return max(1, Int((height / font.lineHeight).rounded()))
   }
 
-  private static func font(for intent: InlinePresentationIntent?, body: UIFont) -> UIFont {
+  private static func face(for intent: InlinePresentationIntent?, base: UIFont) -> UIFont {
     let intent = intent ?? []
     let isBold = intent.contains(.stronglyEmphasized)
     if intent.contains(.code) {
-      return .monospacedSystemFont(ofSize: body.pointSize, weight: isBold ? .bold : .regular)
+      return .monospacedSystemFont(ofSize: base.pointSize, weight: isBold ? .bold : .regular)
     }
-    guard isBold, let bold = body.fontDescriptor.withSymbolicTraits(.traitBold) else { return body }
+    guard isBold, let bold = base.fontDescriptor.withSymbolicTraits(.traitBold) else { return base }
     return UIFont(descriptor: bold, size: 0)
   }
 
