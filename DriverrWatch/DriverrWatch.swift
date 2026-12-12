@@ -225,8 +225,8 @@ private struct BlockedPaneCard: View {
           .padding(.horizontal, showsGlyph ? 0 : 10)
       }
     }
-    // Both presentations stop at 160 pt. With the buttons, the island has 7 pt to spare at
-    // the default size and cut the buttons in half at xxxLarge, so the card does not grow
+    // Both presentations have a height cap. With the buttons, the island had 13 pt to spare
+    // at the default size and cut the buttons in half at xxxLarge, so the card does not grow
     // past the default size while it shows them.
     .dynamicTypeSize(answers == nil ? Self.anySize : Self.sizeWithButtons)
   }
