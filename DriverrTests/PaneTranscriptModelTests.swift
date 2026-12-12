@@ -1624,6 +1624,200 @@ struct PaneTranscriptModelTests {
     #expect(runs.first?.toolRun?.count == 3)
   }
 
+  // MARK: - Opening at a search match
+
+  /// `count` turns, one record each, a person and the agent in turn, named `r0` to `r<count-1>`.
+  private func numberedRecords(_ count: Int) -> [String] {
+    (0..<count).map { index in
+      index.isMultiple(of: 2)
+        ? Records.human("turn \(index)", uuid: "r\(index)")
+        : Records.assistant("turn \(index)", uuid: "r\(index)")
+    }
+  }
+
+  /// The file every fixture host here lists, as the resolver names it.
+  private let sessionFile = "/Users/x/.claude/projects/-Users-x-Dev-driverr/a1b2.jsonl"
+
+  private func target(
+    _ recordID: String, after: Int, in file: String? = nil, at recordedAt: Date? = nil,
+    query: TranscriptSearchQuery? = nil
+  ) -> PaneTranscriptModel.RevealTarget {
+    PaneTranscriptModel.RevealTarget(
+      recordID: recordID, filePath: file ?? sessionFile, speechRecordsAfter: after,
+      recordedAt: recordedAt, query: query)
+  }
+
+  /// `record` written at `seconds` past a fixed minute, as Claude Code stamps it.
+  private func stamped(_ record: String, at seconds: Int) -> String {
+    "{\"timestamp\":\"2026-12-01T10:00:\(String(format: "%02d", seconds)).000Z\","
+      + record.dropFirst()
+  }
+
+  /// Every page read the runner was sent. A read is the one command with a byte tail.
+  private func counting(
+    _ run: @escaping @Sendable (String) async throws -> CommandResult, reads: Counter
+  ) -> @Sendable (String) async throws -> CommandResult {
+    { command in
+      if command.contains("tail -c") { reads.bump() }
+      return try await run(command)
+    }
+  }
+
+  /// The iPad case: the result's pane already shows a page that holds the turn. The reveal is
+  /// published at once, in the same update as the pane switch, and costs nothing.
+  @Test("a page that already holds the match reveals it with no round trip, once")
+  func aHeldMatchRevealsAtOnce() async throws {
+    let reads = Counter()
+    let model = PaneTranscriptModel(
+      pane: pane(),
+      reader: TranscriptReader(run: counting(recordBoundedHost(numberedRecords(100)), reads: reads)))
+    model.loadIfNeeded()
+    await settled(model)
+    #expect(model.source?.file.path == sessionFile)
+    let readsBefore = reads.value
+
+    let query = try #require(TranscriptSearchQuery("turn 50"))
+    model.reveal(target("r50", after: 49, query: query))
+    let request = try #require(model.revealRequest)
+    #expect(request.place == .turn("r50"))
+    #expect(model.matchEmphasis == ChatMatchEmphasis(turnID: "r50", query: query))
+    await settled(model)
+    #expect(reads.value == readsBefore, "the page on screen held the turn")
+
+    model.consumeReveal(request.serial)
+    #expect(model.revealRequest == nil, "applied once, so a later appearance opens at the end")
+  }
+
+  /// The phone case: the pane is cold. The count is understated here, so the first ask misses
+  /// and the reach doubles until the page holds the turn, then keeps that depth.
+  @Test("a match behind the page is reached by widening, and later reads keep that depth")
+  func aMatchBehindThePageIsReached() async throws {
+    let reads = Counter()
+    let model = PaneTranscriptModel(
+      pane: pane(),
+      reader: TranscriptReader(run: counting(recordBoundedHost(numberedRecords(100)), reads: reads)))
+
+    model.reveal(target("r10", after: 5))
+    #expect(model.state == .loading, "a cold pane shows its spinner while the reach runs")
+    #expect(model.revealRequest == nil, "nothing is published before the page lands")
+    await settled(model)
+
+    // 7 turns (60 records), then 14 (84), then 28 (168, the whole file).
+    #expect(model.revealRequest?.place == .turn("r10"))
+    #expect(model.turnsWanted == 28)
+    #expect(reads.value == 3)
+    #expect(model.transcript?.turns.contains { $0.id == "r10" } == true)
+    #expect(!model.isMatchFurtherBack)
+    #expect(!model.isPagingBack)
+
+    // A quiet re-read asks for the reached depth, so the revealed turn stays in the page.
+    model.refresh()
+    await settled(model)
+    #expect(model.turnsWanted == 28)
+    #expect(model.transcript?.turns.contains { $0.id == "r10" } == true)
+  }
+
+  /// A page that stopped short holds no more however it is asked. The chat opens at the top
+  /// of the page, the paging row says the match is further back, and the reach spends no more.
+  @Test("a match the reach cannot get to opens the top of the page and says so")
+  func anUnreachableMatchSaysSo() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: host(fileSize: 300_000_000)))
+    model.loadIfNeeded()
+    await settled(model)
+    #expect(model.paging?.window.stoppedShort == true, "the fixture stops short")
+
+    model.reveal(target("gone-1", after: 40))
+    #expect(model.isPagingBack, "the page stays on screen while a wider one is fetched")
+    #expect(model.transcript != nil)
+    await settled(model)
+
+    #expect(model.revealRequest?.place == .startOfPage)
+    #expect(model.isMatchFurtherBack)
+    #expect(!model.isPagingBack)
+    #expect(model.transcript != nil)
+  }
+
+  @Test("a match in a file the pane no longer reads opens at the end, as usual")
+  func aMatchInAnotherFileOpensAtTheEnd() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(numberedRecords(100))))
+    model.reveal(target("r10", after: 89, in: "/Users/x/.claude/projects/old/old.jsonl"))
+    await settled(model)
+    #expect(model.transcript != nil)
+    #expect(model.revealRequest == nil)
+    #expect(!model.isMatchFurtherBack)
+    #expect(model.turnsWanted == TranscriptReader.defaultTurns)
+  }
+
+  /// A client envelope or an interrupt marker is searched as a person's words and drawn as
+  /// nothing. The whole file is read, so a wider page cannot find it either. The turn written
+  /// next is where it sat; with no timestamp, the chat opens at the end.
+  @Test("a match whose record made no turn opens at the turn written after it")
+  func aRecordWithNoTurnOpensAtTheTurnAfterIt() async throws {
+    let records = numberedRecords(10).enumerated().map { stamped($1, at: $0 * 2) }
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(records)))
+    model.reveal(
+      target("envelope-1", after: 6, at: ISO8601DateFormatter().date(from: "2026-12-01T10:00:07Z")))
+    await settled(model)
+    #expect(model.transcript?.window.reachesStartOfFile == true)
+    #expect(model.revealRequest?.place == .turn("r4"))
+    #expect(!model.isMatchFurtherBack)
+
+    model.reveal(target("envelope-2", after: 6))
+    await settled(model)
+    #expect(model.revealRequest == nil, "no timestamp, so the end")
+  }
+
+  /// The phone: a result tapped, then Back before the reach landed. The page lands, but the
+  /// next open of the pane starts at the end, and its pane switches jump as usual.
+  @Test("a reveal the reader left before it landed opens nothing later")
+  func aRevealLeftBeforeItLandedIsDropped() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(numberedRecords(100))))
+    model.reveal(target("r10", after: 5, query: TranscriptSearchQuery("turn 10")))
+    model.abandonReveal()
+    await settled(model)
+    #expect(model.transcript?.turns.contains { $0.id == "r10" } == true)
+    #expect(model.revealRequest == nil)
+    #expect(!model.isMatchFurtherBack)
+    #expect(model.matchEmphasis == nil, "no turn was revealed, so none is bold")
+  }
+
+  @Test("a reveal published and never shown is dropped when the reader leaves")
+  func aRevealNeverShownIsDropped() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: host(fileSize: 300_000_000)))
+    model.loadIfNeeded()
+    await settled(model)
+    model.reveal(target("gone-1", after: 40))
+    await settled(model)
+    #expect(model.revealRequest != nil)
+    #expect(model.isMatchFurtherBack)
+    model.abandonReveal()
+    #expect(model.revealRequest == nil)
+    #expect(!model.isMatchFurtherBack)
+    #expect(model.matchEmphasis == nil)
+  }
+
+  /// A reveal that landed and was shown, then the reader left: the turn is not bold on the
+  /// next open, which starts at the end.
+  @Test("a reveal shown and then left takes its bold with it")
+  func aRevealShownAndLeftDropsItsBold() async throws {
+    let model = PaneTranscriptModel(
+      pane: pane(), reader: TranscriptReader(run: recordBoundedHost(numberedRecords(100))))
+    model.loadIfNeeded()
+    await settled(model)
+    let query = try #require(TranscriptSearchQuery("turn 50"))
+    model.reveal(target("r50", after: 49, query: query))
+    let request = try #require(model.revealRequest)
+    model.consumeReveal(request.serial)
+    #expect(model.matchEmphasis == ChatMatchEmphasis(turnID: "r50", query: query))
+    model.abandonReveal()
+    #expect(model.matchEmphasis == nil)
+  }
+
   // MARK: - Watching the file grow
 
   /// `ConnectionModel.apply` refreshes only panes whose status, session id, agent kind or

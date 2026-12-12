@@ -8,11 +8,17 @@ import SwiftUI
 /// calls `onOpen`, and the screen that owns the presentation opens the pane. No row presents
 /// a sheet or an alert (CLAUDE.md, "Never present from inside a presentation").
 ///
+/// **The open result is marked on iPad** (`openHitID`), where the results stay beside the pane
+/// in the detail column. The host list marks its selection through `List(selection:)`, which
+/// these rows cannot use, so the row draws the fill and carries `.isSelected` itself.
+///
 /// Identifiers: `search.result` on each match (its label holds the pane, the host and the
 /// snippet), `search.failedHost` on each host that did not answer, `search.footer` on the
 /// line that counts what was not searched, `search.progress` while the search runs.
 struct TranscriptSearchResultsView: View {
   let phase: TranscriptSearchModel.Phase
+  /// The result the detail column shows, or `nil`. See `ContentView.openSearchHitID`.
+  var openHitID: TranscriptSearchHit.ID? = nil
   let onOpen: (TranscriptSearchHit) -> Void
 
   var body: some View {
@@ -46,6 +52,8 @@ struct TranscriptSearchResultsView: View {
               ResultRow(hit: hit, query: query)
             }
             .accessibilityIdentifier("search.result")
+            .accessibilityAddTraits(hit.id == openHitID ? .isSelected : [])
+            .listRowBackground(hit.id == openHitID ? openRowFill : nil)
           }
         } footer: {
           // On the `Text`, never the `Section`, whose identifier would rename every row.
@@ -63,6 +71,12 @@ struct TranscriptSearchResultsView: View {
         }
       }
     }
+  }
+
+  /// The open result's fill: a neutral system fill rather than the accent, because the rows'
+  /// text is drawn in the label colours and keeps them. Rounded, as a sidebar selection is.
+  private var openRowFill: some View {
+    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(uiColor: .systemFill))
   }
 }
 

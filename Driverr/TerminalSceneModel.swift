@@ -612,6 +612,13 @@ final class TerminalSceneModel {
     // closed-pane jump) never go through `TerminalPresenter.present`.
     model.noteLastPane(for: target)
 
+    // A search result's reveal on the leaving pane is dropped. The chat view stays on a pane
+    // switch and only its model changes, so its `onDisappear` never fires for this one. Here,
+    // because every in-scene switch comes through `select`.
+    if case .pane(let leavingID)? = warm.current {
+      model.transcripts?.existingModel(for: leavingID)?.abandonReveal()
+    }
+
     let selection = warm.select(target)
     notices[target] = nil
     // A deliberate arrival resets the reattach budget.

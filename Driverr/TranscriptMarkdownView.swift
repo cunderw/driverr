@@ -26,6 +26,9 @@ struct TranscriptMarkdownView: View {
   /// What a tap on a diff opens, or `nil` for a diff whose file cannot be opened. `nil` as a
   /// whole where there is no file viewer.
   var openDiff: ((TranscriptDiff) -> (() -> Void)?)? = nil
+  /// The search query to draw in bold in the prose, headings and list items, or `nil`. Code
+  /// and diffs are left as they are.
+  var emphasis: TranscriptSearchQuery? = nil
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -46,12 +49,12 @@ struct TranscriptMarkdownView: View {
   private func view(for block: TranscriptMarkdown.Block, lineLimit: Int?) -> some View {
     switch block {
     case .paragraph(let raw):
-      Text(render.inline(raw))
+      Text(emphasized(render.inline(raw)))
         .font(.body)
         .lineLimit(lineLimit)
         .frame(maxWidth: .infinity, alignment: .leading)
     case .heading(let title, let level):
-      Text(render.inline(title))
+      Text(emphasized(render.inline(title)))
         .font(Self.headingFont(level: level))
         .lineLimit(lineLimit)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,7 +87,7 @@ struct TranscriptMarkdownView: View {
             .foregroundStyle(.secondary)
             // A fixed column, so every item's text lines up, two-digit numbers included.
             .frame(minWidth: 18, alignment: .trailing)
-          Text(render.inline(item.text))
+          Text(emphasized(render.inline(item.text)))
             .font(.body)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -92,6 +95,10 @@ struct TranscriptMarkdownView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func emphasized(_ text: AttributedString) -> AttributedString {
+    emphasis.map { $0.emphasized(text) } ?? text
   }
 
   private static func headingFont(level: Int) -> Font {

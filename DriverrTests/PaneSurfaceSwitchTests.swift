@@ -73,6 +73,28 @@ struct PaneSurfaceSwitchTests {
     return (scene, transport)
   }
 
+  /// A search result's reveal on the pane the scene leaves is dropped. On iPad the chat view
+  /// stays across a pane switch and only its model changes, so the view's `onDisappear` never
+  /// fires for the leaving model; the scene's `select` is what every switch goes through.
+  @Test("switching panes drops the leaving pane's reveal")
+  func aPaneSwitchDropsTheLeavingPanesReveal() async throws {
+    let (scene, _) = await makeScene(responder: Self.everythingPaints)
+    scene.start()
+    await settle(scene, "the first open")
+    let leaving = try #require(scene.currentPane, "the scene opened on no pane")
+    let chat = try #require(scene.model.transcripts?.model(for: leaving))
+    chat.reveal(
+      PaneTranscriptModel.RevealTarget(
+        recordID: "match", filePath: "/x.jsonl", speechRecordsAfter: 3, recordedAt: nil))
+    #expect(chat.isRevealWanted, "the reveal never started, so the switch proves nothing")
+
+    scene.select(.pane(id: "w1:p2"))
+    #expect(
+      !chat.isRevealWanted,
+      "the leaving pane's reveal is still wanted, so it opens at its match on the next visit")
+    await settle(scene, "the switch")
+  }
+
   /// Awaits the chain, and asserts it drained on its own rather than being rescued.
   ///
   /// Awaited through a `Flag`, so a chain that never comes back fails on the suite's

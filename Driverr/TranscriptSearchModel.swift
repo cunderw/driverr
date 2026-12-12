@@ -279,7 +279,8 @@ final class TranscriptSearchModel {
           TranscriptSearchHit(
             hostID: host.id, hostName: host.name, paneID: resolved.pane.id,
             paneTitle: resolved.pane.title,
-            location: location(of: resolved.pane, machine: group.machine), match: match))
+            location: location(of: resolved.pane, machine: group.machine),
+            filePath: resolved.file.path, match: match))
       }
     }
     return .hits(hits, skipped: missing)
@@ -337,19 +338,31 @@ extension TranscriptSearchModel {
 }
 
 extension TerminalPresenter {
-  /// A search result opens its pane on the chat, and the pane remembers chat, as Reply does.
-  /// The composer is not focused: the reader came to read.
+  /// A search result opens its pane on the chat at the matching turn, and the pane remembers
+  /// chat, as Reply does. The composer is not focused: the reader came to read, and focusing it
+  /// would jump to the newest turn.
   ///
   /// Through the pane switcher's cross-host pick, which does nothing for a host whose link
   /// has gone since the search. `show(.chat)` first, because it switches only a pane not
   /// already on chat. Then `remember`, because `show` records nothing for a pane that was
   /// already on chat, and Reply records chat under either setting.
-  func openSearchResult(_ hit: TranscriptSearchHit) {
+  /// `query` is drawn in bold in the revealed turn.
+  func openSearchResult(_ hit: TranscriptSearchHit, query: TranscriptSearchQuery? = nil) {
     present(hostID: hit.hostID, paneID: hit.paneID)
     guard let scene = request?.scene, scene.host.id == hit.hostID,
       scene.current == .pane(id: hit.paneID), scene.hasChatSurface(for: scene.current)
     else { return }
     scene.show(.chat)
     scene.model.surfaces.remember(.chat, for: hit.paneID)
+    // The pane's own model, the one its chat reads (`TerminalScreen`). `reportedTree`, because
+    // this holds a pane open (CLAUDE.md).
+    guard let pane = scene.model.session?.reportedTree.pane(id: hit.paneID),
+      let transcripts = scene.model.transcripts
+    else { return }
+    transcripts.model(for: pane).reveal(
+      PaneTranscriptModel.RevealTarget(
+        recordID: hit.match.recordID, filePath: hit.filePath,
+        speechRecordsAfter: hit.match.speechRecordsAfter, recordedAt: hit.match.timestamp,
+        query: query))
   }
 }

@@ -82,6 +82,25 @@ struct ChatReaderState: Equatable {
   var isNearStart = false
 }
 
+/// A search result's request of the scroll position: hold this item at the top of the visible
+/// region.
+///
+/// `PaneTranscriptModel` publishes it only once the page holding the turn has landed, because an
+/// anchor the snapshot does not hold leaves the offset alone. `serial` is unique across every
+/// model in the process, because one coordinator survives a pane switch and two panes can hold
+/// the same turn ids. The coordinator acts on a new serial, once.
+struct ChatReveal: Equatable {
+  enum Place: Equatable {
+    /// The matched turn.
+    case turn(TranscriptTurn.ID)
+    /// The top of the page, where the paging row says the match is further back.
+    case startOfPage
+  }
+
+  let serial: Int
+  let place: Place
+}
+
 /// What the provenance row draws from. Its own value, not part of `ChatRowInputs`, because the
 /// file's age and the context count change on most polls, and a change there must reconfigure
 /// only that row, not every cell under the reader's finger.
@@ -121,6 +140,17 @@ struct ChatRowInputs: Equatable {
   var isPagingBack: Bool
   var pagingError: String?
   var activity: ChatActivity?
+  /// Whether the paging row says a search match is further back than the page.
+  var isMatchFurtherBack = false
+  /// The revealed turn and the words it shows in bold. See `ChatMatchEmphasis`.
+  var matchEmphasis: ChatMatchEmphasis? = nil
+}
+
+/// A search result's turn and the query to draw in bold inside it, as the result's snippet
+/// draws it, so a match deep in a long turn can be found.
+struct ChatMatchEmphasis: Equatable {
+  let turnID: TranscriptTurn.ID
+  let query: TranscriptSearchQuery
 }
 
 /// The chat's scroll position, with one writer and one reader.
@@ -177,6 +207,11 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
   /// looks like a turn growing at the end, and only `PaneChatView` knows the reader asked for
   /// it. See `ChatReaderPlace.Event.rowExpansionChanged`.
   var expansionToken: Int
+  /// A search result's request, or `nil`. Acted on once per serial, after `jumpToken`, so a
+  /// jump in the same update cannot undo it. See `Coordinator.take(jumped:reveal:)`.
+  var reveal: ChatReveal? = nil
+  /// Told a run-loop turn after a reveal is applied, so the owner can consume it.
+  var onRevealApplied: (ChatReveal) -> Void = { _ in }
   /// `.immediately` (`.onDrag`) in the collapsed landscape composer, `.interactively`
   /// (`.interactive`) everywhere else.
   var dismissesKeyboardImmediately: Bool
@@ -218,6 +253,7 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     coordinator.onReaderState = onReaderState
     coordinator.onScrollGeometry = onScrollGeometry
     coordinator.onPlaceChange = onPlaceChange
+    coordinator.onRevealApplied = onRevealApplied
     let view = Self.makeCollection(wiredTo: coordinator)
     view.accessibilityIdentifier = accessibilityIdentifier
     view.keyboardDismissMode = dismissesKeyboardImmediately ? .onDrag : .interactive
@@ -228,6 +264,10 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     coordinator.apply(
       turns: turns, provenance: provenance, showsPaging: showsPaging,
       showsActivity: showsActivity, replyAfter: replyAfter, inputs: rowInputs)
+    // A reveal published before the chat existed: a cold pane opens only once its page has
+    // landed, and that page is the one holding the turn. `jumpToken` was recorded as seen
+    // above, so nothing jumps.
+    coordinator.take(jumped: false, reveal: reveal)
     return view
   }
 
@@ -355,6 +395,7 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     coordinator.onReaderState = onReaderState
     coordinator.onScrollGeometry = onScrollGeometry
     coordinator.onPlaceChange = onPlaceChange
+    coordinator.onRevealApplied = onRevealApplied
     view.keyboardDismissMode = dismissesKeyboardImmediately ? .onDrag : .interactive
     coordinator.visibleHeight = visibleHeight
     coordinator.topExtension = topExtension
@@ -370,11 +411,11 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
       reconfiguringEverything: themeChanged
     )
     // Acted on the change, not the value, so a rebuild carrying the same token does not
-    // scroll a reader who has since scrolled back.
-    if coordinator.jumpToken != jumpToken {
-      coordinator.jumpToken = jumpToken
-      coordinator.followLatest()
-    }
+    // scroll a reader who has since scrolled back. After the snapshot, so a reveal's turn is in
+    // the data source.
+    let jumped = coordinator.jumpToken != jumpToken
+    coordinator.jumpToken = jumpToken
+    coordinator.take(jumped: jumped, reveal: reveal)
     // After the snapshot, before the growth is laid out. `apply(…)` has reconfigured the cell,
     // but it is sized on the next pass, so `currentAnchor()` still reads the pre-growth
     // layout and records what the reader was looking at.
@@ -433,6 +474,9 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// conversation, which both put unmeasured items before the tail.
     private var tailWalkBudget = 0
     private let tailWalkPasses = 40
+    /// Whether SwiftUI is told `isNearStart` is false whatever it is, from a reveal until the
+    /// layout is first out of the near-start zone. See `reveal(_:)` and `report()`.
+    private var masksNearStart = false
     /// The turn the `.reply` item follows in the applied snapshot, or `nil`.
     private var replyAfter: TranscriptTurn.ID?
     /// `ChatCollectionView.replyHeadroom`, as last handed across.
@@ -455,8 +499,9 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// reader may spend.
     private var hasReported = false
 
-    /// The last value sent to `onReaderState`, so SwiftUI hears only transitions.
-    private var reportedReaderState: ChatReaderState?
+    /// The last value sent to `onReaderState`, so SwiftUI hears only transitions. Readable for
+    /// the hosted tests, which cannot run the main-actor task that sends it.
+    private(set) var reportedReaderState: ChatReaderState?
 
     /// The SwiftUI slot's height. See `applyInsets`.
     var visibleHeight: CGFloat = 0
@@ -534,6 +579,7 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
       // An explicit request outranks a pending non-pan scroll, whose anchor would otherwise
       // land a pass later.
       offsetBeforeNonPanScroll = nil
+      masksNearStart = false
       place = place.applying(.jumpedToLatest)
       reconcile()
     }
@@ -542,6 +588,67 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// growth. `ChatReaderPlace` holds the rule.
     func holdPlaceForExpansion() {
       place = place.applying(.rowExpansionChanged(currentAnchor()))
+    }
+
+    // MARK: - A search result
+
+    /// Told a run-loop turn after a reveal is applied. See `ChatCollectionView.onRevealApplied`.
+    var onRevealApplied: (ChatReveal) -> Void = { _ in }
+
+    /// The serial of the last reveal acted on, so a rebuild carrying the same request does not
+    /// move a reader who has since scrolled.
+    private(set) var revealSerial: Int?
+
+    /// A jump and a reveal from one update, in that order.
+    ///
+    /// **The reveal goes last.** On iPad a result on another pane of the open host is a pane
+    /// switch, which bumps `jumpToken`, and the model can publish the reveal in the same update
+    /// when the page already holds the turn. Applied first, the reveal would be undone by the
+    /// jump. A bump in a later update is `PaneChatView`'s to hold off; see its pane-switch
+    /// `onChange`.
+    func take(jumped: Bool, reveal: ChatReveal?) {
+      if jumped { followLatest() }
+      guard let reveal, reveal.serial != revealSerial else { return }
+      revealSerial = reveal.serial
+      self.reveal(reveal)
+      let applied = onRevealApplied
+      // Deferred a run-loop turn, like `onReaderState`: this runs inside a SwiftUI update.
+      Task { @MainActor in applied(reveal) }
+    }
+
+    /// Holds the revealed item at the top of the visible region.
+    ///
+    /// - The tail walk stops. No walk toward the item replaces it: the `.reading` place is
+    ///   re-applied on every layout pass as the cells near the item are measured. A bounded
+    ///   `scrollToItem` walk was tried and measured: with it disabled, the hosted suite and both
+    ///   simulators' `TranscriptSearchUITests` still passed, so it was removed.
+    /// - `isNearStart` is held false for SwiftUI until the layout is first out of the
+    ///   near-start zone (`masksNearStart`). A reveal near the front is not the reader asking
+    ///   for older turns, and the backfill fetches on its rising edge, which would spend a
+    ///   priced page by itself, or on the reader's first touch.
+    /// - The next report is sent whatever it holds, not kept as a baseline, so the
+    ///   jump-to-latest control shows. A pane switch also resets SwiftUI's copy of the state.
+    ///
+    /// An item the snapshot does not hold changes nothing. The model publishes only once the
+    /// page holding the turn has landed, so this is a guard, not a path.
+    private func reveal(_ request: ChatReveal) {
+      guard let data else { return }
+      let key: TranscriptTurn.ID
+      switch request.place {
+      case .turn(let id): key = id
+      case .startOfPage:
+        guard let first = data.snapshot().itemIdentifiers.first else { return }
+        key = first.anchorKey
+      }
+      guard data.indexPath(for: ChatItem(anchorKey: key)) != nil else { return }
+      offsetBeforeNonPanScroll = nil
+      tailWalkBudget = 0
+      masksNearStart = true
+      hasReported = true
+      reportedReaderState = nil
+      place = place.applying(.revealed(key))
+      reconcile()
+      report()
     }
 
     // MARK: - The snapshot
@@ -650,6 +757,8 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// moves anything, so it records what the reader was looking at.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
       place = place.applying(.dragBegan(currentAnchor()))
+      // The near-start mask stays until the reader has left the front (`report()`), or a first
+      // touch near it would fetch the page behind.
       report()
     }
 
@@ -900,6 +1009,16 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
     /// a changed value.
     private func report() {
       guard let collection else { return }
+      let isNearStart = ChatBackfill.isNearStart(
+        distanceFromStart: ChatBackfill.distanceFromStart(
+          contentOffsetY: Double(collection.contentOffset.y)),
+        containerHeight: Double(collection.bounds.height)
+      )
+      // The mask lifts only once the reader is out of the zone. Lifting it on the reader's first
+      // touch would make that touch a rising edge into `isNearStart`, and the backfill would
+      // fetch a priced page whichever way the finger moved. Coming back to the front after
+      // leaving it is the reader asking for older turns.
+      if masksNearStart && !isNearStart { masksNearStart = false }
       let distance = distanceFromEnd(in: collection)
       // Exact: the layout's own answer. A tiny marker view with a visibility threshold was not
       // reliable on a device.
@@ -912,11 +1031,7 @@ struct ChatCollectionView<Row: View>: UIViewRepresentable {
           isEndMarkerVisible: isTailVisible,
           tolerance: ChatEndProximity.jumpTolerance
         ),
-        isNearStart: ChatBackfill.isNearStart(
-          distanceFromStart: ChatBackfill.distanceFromStart(
-            contentOffsetY: Double(collection.contentOffset.y)),
-          containerHeight: Double(collection.bounds.height)
-        )
+        isNearStart: !masksNearStart && isNearStart
       )
       if !hasReported {
         hasReported = true

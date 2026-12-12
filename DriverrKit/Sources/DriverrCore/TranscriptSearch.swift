@@ -43,6 +43,29 @@ public struct TranscriptSearchQuery: Hashable, Sendable {
         }))
   }
 
+  /// `text` with every occurrence of the query in bold, as the result snippet draws its match.
+  ///
+  /// Matched as the search matched: ASCII letters folded, whitespace runs in the query as one
+  /// space. The fold changes no scalar's count, so an offset in the folded text is an offset in
+  /// `text`. Words split across markdown styling or blocks are not found.
+  public func emphasized(_ text: AttributedString) -> AttributedString {
+    var out = text
+    let haystack = Self.folded(String(text.characters))
+    let needle = Self.folded(TranscriptSearchSnippet.collapsingWhitespace(self.text))
+    guard !needle.isEmpty else { return out }
+    let scalars = haystack.unicodeScalars
+    var from = haystack.startIndex
+    while let found = haystack.range(of: needle, options: .literal, range: from..<haystack.endIndex) {
+      let lower = scalars.distance(from: scalars.startIndex, to: found.lowerBound)
+      let length = scalars.distance(from: found.lowerBound, to: found.upperBound)
+      let start = out.unicodeScalars.index(out.unicodeScalars.startIndex, offsetBy: lower)
+      let end = out.unicodeScalars.index(start, offsetBy: length)
+      out[start..<end].inlinePresentationIntent = .stronglyEmphasized
+      from = found.upperBound
+    }
+    return out
+  }
+
   /// See `jsonEscaped`.
   public static func jsonEscaped(_ text: String) -> String {
     var out = ""
@@ -311,6 +334,9 @@ public struct TranscriptSearchHit: Identifiable, Hashable, Sendable {
   public let paneTitle: String
   /// Where the pane is: its working directory, and the machine when a core added it.
   public let location: String
+  /// The session file the match is in. A reveal reaches for the match only while the pane's
+  /// chat still reads this file.
+  public let filePath: String
   public let match: TranscriptSearchMatch
 
   /// Two hosts can serve the same tree, and two panes can read one file, so the id carries
@@ -319,13 +345,14 @@ public struct TranscriptSearchHit: Identifiable, Hashable, Sendable {
 
   public init(
     hostID: Host.ID, hostName: String, paneID: String, paneTitle: String, location: String,
-    match: TranscriptSearchMatch
+    filePath: String, match: TranscriptSearchMatch
   ) {
     self.hostID = hostID
     self.hostName = hostName
     self.paneID = paneID
     self.paneTitle = paneTitle
     self.location = location
+    self.filePath = filePath
     self.match = match
   }
 }
@@ -394,6 +421,100 @@ public struct TranscriptSearchResults: Hashable, Sendable {
   }
 }
 
+// MARK: - Reaching a match
+
+/// How the chat reaches a search match: which turn the matched record made, how many turns a
+/// page must hold to include it, and when to stop asking for more.
+///
+/// A page is always a tail of the file (`TranscriptReader.read`), so reaching an older turn
+/// means asking for more turns. There is no byte-window read: a later quiet refresh asks for
+/// `turnsWanted` turns and would not rebuild a window, and the reader's place would go.
+/// `PaneTranscriptModel.reveal` runs the loop.
+public enum TranscriptReach {
+  /// The most turns a reveal asks a page to hold. The ladder sizes a read from the turns it
+  /// is asked for, so this bounds what one reveal can spend.
+  public static let turnCap = 400
+
+  /// The first turn the record made, or `nil`.
+  ///
+  /// The parser names a record's first turn by the record's id and every later one
+  /// `"<id>#<n>"`. A record can make no turn at all: a client envelope or an interrupt marker
+  /// is searched as a person's words and drawn as nothing. See `turn(at:in:)`.
+  public static func turn(matching recordID: String, in turns: [TranscriptTurn])
+    -> TranscriptTurn.ID?
+  {
+    let numbered = recordID + "#"
+    return turns.first { $0.id == recordID || $0.id.hasPrefix(numbered) }?.id
+  }
+
+  /// The first turn written at or after `recordedAt`, or `nil`.
+  ///
+  /// Where a record that drew no turn sits in the conversation: a client envelope or an
+  /// interrupt marker is followed by the turn it led to. A turn with no time is skipped.
+  public static func turn(at recordedAt: Date, in turns: [TranscriptTurn]) -> TranscriptTurn.ID? {
+    turns.first { turn in turn.at.map { $0 >= recordedAt } ?? false }?.id
+  }
+
+  /// How many turns the first page asks for.
+  ///
+  /// - **Claude.** `speechRecordsAfter` counts every user and assistant record after the
+  ///   match, `tool_use`-only and `thinking`-only assistant records included. Every turn after
+  ///   the match comes from at least one counted record: a text block from its own record,
+  ///   a run of tool calls from its `tool_use` records. So the count is already an upper
+  ///   bound on the turns after the match, and doubling it reads far more than needed. The 2
+  ///   is the matched turn and one record that made two turns.
+  /// - **Codex.** Only messages are counted, and a run of tool calls sits between two of
+  ///   them, so the turns after are at most twice the count, plus the run after the last
+  ///   message.
+  ///
+  /// A record that makes several turns can still beat either bound, so the reach widens
+  /// from here. Never fewer than the page already holds, so a reveal cannot shrink a page
+  /// the reader paged back, and never more than `turnCap`.
+  public static func firstAsk(
+    speechRecordsAfter after: Int, agent: TranscriptAgent, holding held: Int
+  ) -> Int {
+    let needed =
+      switch agent {
+      case .claude: after + 2
+      case .codex: 2 * after + 2
+      }
+    return max(held, min(turnCap, needed))
+  }
+
+  /// What the reach does after a page lands.
+  public enum Step: Equatable, Sendable {
+    /// The page holds the turn.
+    case found(TranscriptTurn.ID)
+    /// Ask again for this many turns.
+    case widen(to: Int)
+    /// The page covers the record and holds no turn of it. The chat opens at the end.
+    case notATurn
+    /// The turn is further back than the reach will go. The chat opens at the top of the
+    /// page, where the paging row says so.
+    case outOfReach
+  }
+
+  /// One step of the reach.
+  ///
+  /// `asked` is what this page asked for, and `previousTurnCount` the last page's count, or
+  /// `nil` for the first page. `recordedAt` is the match's own timestamp.
+  ///
+  /// It stops at the start of the file, and on a page whose oldest turn is older than the
+  /// record: either way the page covers the record, so a wider one finds no turn this one
+  /// missed. It stops at a page that stopped short (a dense file, or an added machine's 4 MB
+  /// budget), at `turnCap`, and at a page that gained no turns. Otherwise it doubles.
+  public static func step(
+    page: Transcript, asked: Int, previousTurnCount: Int?, recordID: String, recordedAt: Date?
+  ) -> Step {
+    if let id = turn(matching: recordID, in: page.turns) { return .found(id) }
+    if page.window.reachesStartOfFile { return .notATurn }
+    if let recordedAt, let oldest = page.turns.first?.at, oldest < recordedAt { return .notATurn }
+    if page.window.stoppedShort || asked >= turnCap { return .outOfReach }
+    if let previousTurnCount, page.turns.count <= previousTurnCount { return .outOfReach }
+    return .widen(to: min(turnCap, asked * 2))
+  }
+}
+
 /// The search's words, here so `swift test` covers them.
 public enum TranscriptSearchCopy {
   public static let prompt = "Search Transcripts"
@@ -414,6 +535,9 @@ public enum TranscriptSearchCopy {
     }
     return parts.isEmpty ? nil : parts.joined(separator: " ")
   }
+
+  /// The paging row's line when the match is further back than the reveal reached.
+  public static let matchIsEarlier = "The match is in an earlier turn."
 
   /// The failed row's title.
   public static func failed(_ failure: TranscriptSearchFailure) -> String {

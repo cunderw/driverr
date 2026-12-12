@@ -73,6 +73,9 @@ public enum ChatReaderPlace: Equatable, Sendable {
     case insetChanged
     /// A rotation, a column resize, or a surface switch.
     case widthChanged
+    /// A search result opened the chat at this item. The reader asked for it by tapping the
+    /// result, so it holds the item whatever the place was.
+    case revealed(TranscriptTurn.ID)
   }
 
   /// The whole transition table, and the only way this value changes.
@@ -92,6 +95,7 @@ public enum ChatReaderPlace: Equatable, Sendable {
   /// | `prepended` | `reading` re-anchored; a follower unchanged |
   /// | `insetChanged` | unchanged |
   /// | `widthChanged` | unchanged |
+  /// | `revealed` | `reading` at the item's top |
   ///
   /// The unchanged rows are the design. A reader keeps their item wherever content moves, and
   /// a follower is carried by the resting offset, which the owner re-applies after every
@@ -115,6 +119,10 @@ public enum ChatReaderPlace: Equatable, Sendable {
   /// user back at the end. Its anchor is taken after the scroll, because the scroll is over
   /// when the owner hears of it and an earlier anchor would undo it. The owner enforces that
   /// order in `ChatCollectionView.Coordinator.scrolledWithoutADrag`.
+  ///
+  /// `revealed` is the one rule that takes the position without the reader's finger. The
+  /// reader asked for the item by tapping a search result, and the owner has already checked
+  /// the item is in the conversation.
   ///
   /// A missing anchor never moves the reader, except a settle inside the tolerance, which
   /// needs no anchor to mean "at the end".
@@ -143,6 +151,8 @@ public enum ChatReaderPlace: Equatable, Sendable {
       // A follower is carried by the resting offset and keeps following.
       guard case .reading = self, let anchor else { return self }
       return .reading(anchorItemID: anchor.itemID, offsetWithinItem: anchor.offsetWithinItem)
+    case .revealed(let itemID):
+      return .reading(anchorItemID: itemID, offsetWithinItem: 0)
     case .appended, .finalTurnGrew, .activityChanged, .insetChanged, .widthChanged:
       return self
     }

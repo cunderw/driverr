@@ -256,6 +256,18 @@ struct ChatReaderPlaceTests {
     #expect(ChatReaderPlace.followingLatest.applying(.widthChanged) == .followingLatest)
   }
 
+  // MARK: - A search result
+
+  /// The top of the turn, not where a previous anchor sat inside some other item. A follower
+  /// becomes a reader, because the end is not what the reader asked for.
+  @Test("A revealed turn is held at its top, from a follower or a reader")
+  func revealingHoldsTheTurnAtItsTop() {
+    #expect(
+      ChatReaderPlace.followingLatest.applying(.revealed("turn-3"))
+        == .reading(anchorItemID: "turn-3", offsetWithinItem: 0))
+    #expect(reading.applying(.revealed("turn-3")) == .reading(anchorItemID: "turn-3", offsetWithinItem: 0))
+  }
+
   // MARK: - What the value says about itself
 
   /// What `debug.keyboardMetrics` reports as `isPositionedByUser`.
