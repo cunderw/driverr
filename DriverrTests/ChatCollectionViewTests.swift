@@ -433,6 +433,15 @@ struct ChatCollectionViewTests {
     }
   }
 
+  /// `pump(until:)`, suspending between passes so main-actor tasks the owner queued can run.
+  private func pumpAwaiting(until condition: () -> Bool, budget: Int = 40) async {
+    for _ in 0..<budget {
+      if condition() { return }
+      await Task.yield()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+  }
+
   /// What the owner derives `contentInset.bottom` from: the scroll view's real bounds minus the
   /// SwiftUI slot it was placed in.
   private func collectionInset(in window: UIWindow) -> CGFloat? {
@@ -695,8 +704,14 @@ struct ChatCollectionViewTests {
   ///    asserts the rule; only a real layout shows when the owner takes the anchor.
   /// 6. A scroll that did not come through the pan gesture holds the reader too. XCUITest
   ///    cannot send one, so this tier is the only one that can drive it.
+  /// 7. A search result's reveal holds its turn at the top, wins over a jump in the same
+  ///    update, and tells SwiftUI to show jump-to-latest without asking for older turns.
+  ///
+  /// Async only for 7: the owner tells SwiftUI a run-loop turn later, in a main-actor task,
+  /// and a nested run loop inside this test's own main-actor job does not run it. Awaiting
+  /// does (`pumpAwaiting(until:)`).
   @Test("the owner rests the conversation on the composer's top edge and holds a place")
-  func theOwnerRestsTheConversationOnTheComposersTopEdge() {
+  func theOwnerRestsTheConversationOnTheComposersTopEdge() async {
     for (size, device) in [(HostedProbe.phone, "phone"), (HostedProbe.pad, "pad")] {
       let theme = SpikeTheme(accent: handedAccent, foreground: .white)
       let readings = SwiftUIInsetReadings()
@@ -1003,7 +1018,7 @@ struct ChatCollectionViewTests {
         revealedPath.flatMap { collection.layoutAttributesForItem(at: $0) }
           .map { $0.frame.minY - collection.contentOffset.y }
       }
-      pump(until: { !reported.told.isEmpty })
+      await pumpAwaiting(until: { !reported.told.isEmpty })
       let states = reported.told
       let topAfterReveal = revealedTop()
 
@@ -1061,7 +1076,7 @@ struct ChatCollectionViewTests {
       reported.told.removeAll()
       collection.delegate?.scrollViewWillBeginDragging?(collection)
       collection.delegate?.scrollViewDidScroll?(collection)
-      pump(until: { !reported.told.isEmpty })
+      await pumpAwaiting(until: { !reported.told.isEmpty })
       #expect(
         reported.told.last?.isNearStart == true,
         "On the \(device) a drag at the front after a reveal told SwiftUI \(reported.told).")
