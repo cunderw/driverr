@@ -66,9 +66,12 @@ public struct BlockedPaneActivityAttributes: Codable, Hashable, Sendable {
     public let paneID: String
     public let paneTitle: String
     public let agentName: String?
+    /// STUB
+    public var prompt: PermissionPromptCard? { nil }
 
     public init(
-      hostID: UUID, hostName: String, paneID: String, paneTitle: String, agentName: String?
+      hostID: UUID, hostName: String, paneID: String, paneTitle: String, agentName: String?,
+      prompt: PermissionPromptCard? = nil
     ) {
       self.hostID = hostID
       self.hostName = hostName

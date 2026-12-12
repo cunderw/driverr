@@ -39,6 +39,9 @@ public struct HostActivityObservation: Equatable, Sendable {
   /// rather than a false "nothing blocked".
   public let hasReadTree: Bool
 
+  /// STUB
+  public let promptCards: [String: PermissionPromptCard]
+
   /// A pane's workspace and tab labels, kept apart; see `NeedsYouSnapshot.BlockedPane`.
   public struct PaneLabels: Equatable, Sendable {
     public let workspace: String
@@ -72,8 +75,10 @@ public struct HostActivityObservation: Equatable, Sendable {
     coreID: String? = nil,
     machineCoreIDs: Set<String> = [],
     blockedPaneLabels: [String: PaneLabels] = [:],
-    hasReadTree: Bool = false
+    hasReadTree: Bool = false,
+    promptCards: [String: PermissionPromptCard] = [:]
   ) {
+    self.promptCards = promptCards
     self.hostID = hostID
     self.hostName = hostName
     self.isConnected = isConnected

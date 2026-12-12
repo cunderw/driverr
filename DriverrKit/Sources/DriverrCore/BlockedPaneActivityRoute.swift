@@ -37,6 +37,11 @@ public enum BlockedPaneActivityRoute {
     return .host(hostID: first.hostID)
   }
 
+  /// STUB
+  public static func answers(
+    of state: BlockedPaneActivityAttributes.ContentState, at now: Date
+  ) -> [PermissionPromptAnswerRequest]? { nil }
+
   /// Where a tap lands once the app has had its say.
   ///
   /// The URL grammar does not carry a "last pane": the widget cannot know whether that pane
