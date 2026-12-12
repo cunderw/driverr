@@ -187,15 +187,19 @@ final class TranscriptSearchUITests: XCTestCase {
       .firstMatch
   }
 
-  /// Waits for the turn whose label starts with `prefix` to exist and be hittable. Existence
-  /// first: a collection view cell is briefly absent while it is rebuilt, and `isHittable` on
-  /// an absent element raises.
+  /// Waits for the chat's turn whose label starts with `prefix` to exist and be hittable.
+  /// Existence first: a collection view cell is briefly absent while it is rebuilt, and
+  /// `isHittable` on an absent element raises.
+  ///
+  /// Inside the conversation only. On iPad the sidebar's search field holds the same words and
+  /// is on screen, so an app-wide query passes with the chat at its end.
   @MainActor
   private func requireOnScreen(
     _ app: XCUIApplication, turnBeginning prefix: String, _ message: String,
     timeout: TimeInterval = 20
   ) {
-    let turn = app.descendants(matching: .any)
+    let turn = app.collectionViews.matching(identifier: "pane.chat").firstMatch
+      .descendants(matching: .any)
       .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline && !(turn.exists && turn.isHittable) {
