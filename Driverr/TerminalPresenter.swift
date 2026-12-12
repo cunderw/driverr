@@ -134,10 +134,13 @@ final class TerminalPresenter {
     await model.settledPhase()
     guard model.phase == .connected else { return }
 
-    // An answer reads the tree first. A pane that has gone gets no scene, so the host screen
-    // under it shows the refusal (`ConnectionModel.paneForAnswer`).
+    // An answer reads the tree first. A pane that has gone gets no scene, and a scene already
+    // up is ended, so the host screen shows the refusal (`ConnectionModel.paneForAnswer`).
     if case .paneAnswering(let paneID, let card, let answer) = intent {
-      guard let pane = await model.paneForAnswer(paneID) else { return }
+      guard let pane = await model.paneForAnswer(paneID) else {
+        dismiss()
+        return
+      }
       present(host: host, model: model, target: target)
       await model.answerPrompt(answer, card: card, on: pane)
       return

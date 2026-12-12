@@ -194,4 +194,17 @@ struct NotificationCategoryTests {
     #expect(actions.first?.options == [.foreground])
     #expect(actions.last?.options == [.foreground, .destructive])
   }
+
+  /// What the simulator's notification centre holds. The test host is the app, launched
+  /// without `-uiTesting`, so `DriverrApp.init` registered the set before any test ran. A
+  /// read needs no notification permission.
+  @Test("the app registered both categories with the system at launch")
+  func theSystemHoldsBothCategories() async {
+    let registered = await UNUserNotificationCenter.current().notificationCategories()
+    #expect(
+      Set(registered.map(\.identifier))
+        == [LimitResetReminder.continueCategoryID, PermissionPromptCard.categoryID])
+    let permission = registered.first { $0.identifier == PermissionPromptCard.categoryID }
+    #expect(permission?.actions.map(\.identifier) == PermissionAnswer.allCases.map(\.actionID))
+  }
 }

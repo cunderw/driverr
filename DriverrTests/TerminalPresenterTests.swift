@@ -884,6 +884,9 @@ struct TerminalPresenterTests {
     let (presenter, registry, _) = answering(
       Conversation(Self.waiting(on: "cargo test")), control: control)
     let card = PermissionPromptCard(paneWitness: "term_w9p9", promptWitness: "toolu_1_0")
+    // A scene already up on the host would cover the host screen that says so.
+    await presenter.open(hostID: host.id, paneID: "w1:p1")
+    #expect(presenter.request != nil)
 
     await presenter.open(
       hostID: host.id, intent: .paneAnswering("w9:p9", card: card, answer: .approve))
