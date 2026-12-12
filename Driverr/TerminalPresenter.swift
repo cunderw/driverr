@@ -459,8 +459,11 @@ final class TerminalPresenter {
   /// sub-agent over the pane and would pop it at once. Read before `close()`.
   private func endPresentation() {
     guard let scene = request?.scene else { return }
-    if let pane = scene.currentPane {
-      scene.model.transcripts?.existingModel(for: pane.id)?.closeAllSubagents()
+    if let pane = scene.currentPane, let chat = scene.model.transcripts?.existingModel(for: pane.id) {
+      chat.closeAllSubagents()
+      // A cross-host pick builds a new scene, so this scene's `select` never runs to drop a
+      // search result's reveal still pending on its pane.
+      chat.abandonReveal()
     }
     connections?.sceneClosed(for: scene.host.id)
     scene.model.session?.stopLiveUpdates()

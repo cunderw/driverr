@@ -144,6 +144,26 @@ struct TerminalPresenterTests {
     #expect(first.scene !== second.scene)
   }
 
+  /// A search result's reveal pending on the presented pane is dropped when the presentation
+  /// ends, as on a pick on another host, so the next open of that pane starts at the end.
+  @Test("presenting another host drops the reveal pending on the pane that was up")
+  func presentingAnotherHostDropsAPendingReveal() async throws {
+    let presenter = TerminalPresenter()
+    let model = await connected(rememberingInto: InMemoryLastPaneStore())
+    let paneA = try #require(model.session?.tree.pane(id: "w1:p1"), "the seeded tree lost w1:p1")
+    presenter.present(host: host, model: model, pane: paneA)
+    let chat = try #require(model.transcripts?.model(for: paneA))
+    chat.reveal(
+      PaneTranscriptModel.RevealTarget(
+        recordID: "match", filePath: "/x.jsonl", speechRecordsAfter: 3, recordedAt: nil))
+    #expect(chat.isRevealWanted, "the reveal never started, so the end proves nothing")
+
+    presenter.present(host: other, model: self.model(for: other), pane: pane("w1:p1"))
+    #expect(
+      !chat.isRevealWanted,
+      "the pane's reveal outlived its presentation, so it opens at its match on the next visit")
+  }
+
   // MARK: - The pane switcher's cross-host pick
 
   /// A registry already holding `hosts`' connections, and a presenter configured with it: the
