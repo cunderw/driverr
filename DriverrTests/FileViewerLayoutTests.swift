@@ -56,6 +56,47 @@ struct FileViewerLayoutTests {
       model: model, focus: focus, lineCount: excerpt.lines.count, longest: longest, isPad: isPad)
   }
 
+  /// A tab draws to a tab stop, so a line with deep tabs can be the widest while having fewer
+  /// characters than a line of spaces. Its end must still scroll into view.
+  ///
+  /// Ten tabs then 40 letters: 50 characters, but 80 columns at a tab width of 4. The
+  /// widest line of spaces is 60 characters.
+  @Test("a tab-indented line is as wide as it is drawn")
+  func aTabIndentedLineScrollsIntoView() async throws {
+    let path = "/Users/dev/tabs.go"
+    let tabbed = String(repeating: "\t", count: 10) + String(repeating: "b", count: 40)
+    let spaced = Array(repeating: String(repeating: "a", count: 60), count: 30)
+    let host = FakeFileHost(home: "/Users/dev", files: [path: ([tabbed] + spaced).joined(separator: "\n") + "\n"])
+    let model = FileViewerModel(
+      request: FileViewRequest(paneID: "w1:p2", path: path, shownPath: "tabs.go", edit: nil),
+      hostName: "box",
+      runner: { { command in try #require(host.answer(command)) } })
+    await model.load()
+    guard case .loaded = model.state else {
+      Issue.record("The file did not load: \(model.state)")
+      return
+    }
+    // The tab line as it should draw: 40 columns of indent, then its letters.
+    expectWideEnough(model: model, for: String(repeating: " ", count: 40) + String(repeating: "b", count: 40))
+  }
+
+  private func expectWideEnough(model: FileViewerModel, for drawn: String) {
+    let window = HostedProbe.window(FileViewerSheet(model: model, settings: .default), size: HostedProbe.phone)
+    defer { withExtendedLifetime(window) {} }
+    let settings = TerminalSettings.default
+    let face =
+      settings.font.systemFontName.flatMap { UIFont(name: $0, size: settings.fontSize) }
+      ?? .monospacedSystemFont(ofSize: settings.fontSize, weight: .regular)
+    let drawnWidth = (drawn as NSString).size(withAttributes: [.font: face]).width
+    func lines() -> UIScrollView? {
+      scrollViews(in: window).max { $0.contentSize.width < $1.contentSize.width }
+    }
+    // Waits for the width; the assertion below is the verdict either way.
+    pump(until: { (lines()?.contentSize.width ?? 0) >= drawnWidth })
+    let width = lines()?.contentSize.width ?? 0
+    #expect(width >= drawnWidth, "The content is \(width) pt wide; the tab line draws \(drawnWidth) pt.")
+  }
+
   /// The synchronous half: `RunLoop` cannot be pumped from an `async` context.
   private func expectOnScreen(
     model: FileViewerModel, focus: ClosedRange<Int>, lineCount: Int, longest: String, isPad: Bool
