@@ -919,6 +919,28 @@ struct TerminalPresenterTests {
     #expect(composer?.failure == .promptNoLongerWaiting)
   }
 
+  /// A refused tap proves the card's prompt is not the one waiting, so the read behind the
+  /// card's buttons is dropped and taken again, and the next pass draws the card from it.
+  @Test("a refusal drops the pane's prompt read, so the card stops offering the old prompt")
+  func aRefusalDropsThePromptRead() async throws {
+    let control = FakeControl()
+    let conversation = Conversation(Self.waiting(on: "cargo test"))
+    let (presenter, registry, environment) = answering(conversation, control: control)
+    let model = registry.model(for: host, environment: environment)
+    await model.connect(password: "hunter2", persistence: .promptEveryTime)
+    await model.session?.refresh()
+    let pane = try #require(model.session?.reportedTree.pane(id: "w1:p2"))
+    let card = try #require(await model.promptCards.card(for: pane))
+    #expect(model.promptCards.cards["w1:p2"] == card)
+    await conversation.set(Self.waiting(on: "rm -rf build", after: 2))
+
+    await presenter.open(
+      hostID: host.id, intent: .paneAnswering("w1:p2", card: card, answer: .approve))
+
+    #expect(model.composers?.existingModel(for: "w1:p2")?.failure == .promptNoLongerWaiting)
+    #expect(model.promptCards.cards["w1:p2"] != card)
+  }
+
   /// The scene is built before the view starts it, and its first `select` clears the
   /// target's notice. Opening a pane missing from the tree writes none of its own, so the
   /// refusal must outlive both.

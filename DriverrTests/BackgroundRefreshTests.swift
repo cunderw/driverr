@@ -98,9 +98,20 @@ private final class FakeSession: BackgroundRefreshSession {
   var card: PermissionPromptCard?
   private(set) var probed: [String] = []
 
+  /// Whether a read waits for `releaseReads()`, as a read on a slow link does.
+  var holdsReads = false
+  private var heldReads: [CheckedContinuation<Void, Never>] = []
+
   func permissionPromptCard(for pane: Pane) async -> PermissionPromptCard? {
     probed.append(pane.id)
+    if holdsReads { await withCheckedContinuation { heldReads.append($0) } }
     return card
+  }
+
+  func releaseReads() {
+    holdsReads = false
+    for read in heldReads { read.resume() }
+    heldReads = []
   }
 
   func disconnect() async {
@@ -242,6 +253,37 @@ struct BackgroundRefreshTests {
   func noPromptIsSaid() async throws {
     let (seen, _) = try await observation(of: [pane("w1:p1", status: .blocked)], card: nil)
     #expect(seen.promptCards == [:])
+  }
+
+  /// A background run has about thirty seconds, and a handshake can take most of them. The
+  /// notifier's wait and the card's wait are on the same read, so they share one deadline.
+  @Test("a slow read costs a run one prompt budget, not one for the notification and one for the card")
+  func aSlowReadSpendsOneBudget() async throws {
+    let budget = Duration.seconds(2)
+    let session = FakeSession(snapshot: tree([pane("w1:p1", status: .blocked)]))
+    session.card = prompt
+    session.holdsReads = true
+    let driver = RecordingActivityDriver()
+    var environment = environment(
+      hosts: [workbox], center: FakeNotificationCenter(status: .authorized),
+      scheduler: CountingScheduler())
+    environment.blockedPaneActivities = driver
+    let runner = BackgroundRefreshRunner(
+      environment: environment,
+      storedSelection: { self.workbox.id.uuidString },
+      makeSession: { _, _ in session },
+      promptReadBudget: budget
+    )
+
+    let started = ContinuousClock.now
+    await runner.run()
+    let spent = ContinuousClock.now - started
+    session.releaseReads()
+
+    // One budget and change; two budgets would be 4 s.
+    #expect(spent < .milliseconds(3200), "the run spent \(spent) on a read that never landed")
+    #expect(session.probed == ["w1:p1"])
+    #expect(try #require(driver.passes.last?.observations.first).promptCards == nil)
   }
 
   /// Several blocked panes draw no buttons, so the run spends nothing on reads for the card.

@@ -135,6 +135,9 @@ final class BackgroundRefreshRunner {
   private let storedSelection: @MainActor () -> String?
   private let makeSession: @MainActor (DriverrCore.Host, AppEnvironment) -> any BackgroundRefreshSession
 
+  /// How long a run may spend on prompt reads, for every pane together.
+  private let promptReadBudget: Duration
+
   /// - Parameters:
   ///   - storedSelection: the raw value `ContentView` wrote for the last selected host.
   ///     A closure so a test needs no `UserDefaults`.
@@ -148,15 +151,14 @@ final class BackgroundRefreshRunner {
     makeSession: @escaping @MainActor (DriverrCore.Host, AppEnvironment) -> any
       BackgroundRefreshSession = { host, environment in
         ConnectionModel(host: host, environment: environment)
-      }
+      },
+    promptReadBudget: Duration = .seconds(5)
   ) {
+    self.promptReadBudget = promptReadBudget
     self.environment = environment
     self.storedSelection = storedSelection
     self.makeSession = makeSession
   }
-
-  /// How long a run waits for the lone blocked pane's prompt read, the notifier's own budget.
-  static let promptReadBudget: Duration = .seconds(5)
 
   /// Connects to the last selected host, takes one snapshot, posts whatever has newly
   /// blocked, and closes the connection.
@@ -213,7 +215,8 @@ final class BackgroundRefreshRunner {
     let notifier = BlockedPaneNotifier(
       host: host,
       center: environment.notifications,
-      store: environment.announcedPanes
+      store: environment.announcedPanes,
+      promptReadBudget: promptReadBudget
     )
     // The reads cost a little of the run's budget, bounded by the connection's set-up
     // deadline, and only for a pane about to be announced. One read per pane, shared with
@@ -228,7 +231,7 @@ final class BackgroundRefreshRunner {
     // the card keeps the prompt it has for the same pane (`HostActivityObservation.promptCards`).
     var observedCards: [String: PermissionPromptCard]?
     if tree.blockedPanes.count == 1, let pane = tree.blockedPanes.first,
-      let landed = await promptCards.card(for: pane, within: Self.promptReadBudget)
+      let landed = await promptCards.card(for: pane, within: promptReadBudget)
     {
       observedCards = landed.map { [pane.id: $0] } ?? [:]
     }
