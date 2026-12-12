@@ -90,9 +90,10 @@ private struct ResultRow: View {
           .fixedSize(horizontal: false, vertical: isLarge)
         if !isLarge { Spacer(minLength: 0) }
         if let at = hit.match.timestamp {
-          // Formatted once, not a live `Text(_:style:)`, which redraws every second and keeps
-          // XCUITest from ever seeing the app idle.
-          Text(verbatim: at.formatted(.relative(presentation: .named)))
+          // The Needs You row's compact form (`4m`, `now`). Formatted once, not a live
+          // `Text(_:style:)`, which redraws every second and keeps XCUITest from ever seeing
+          // the app idle.
+          Text(verbatim: WaitedFor.short(since: at, asOf: Date()))
             .font(.footnote)
             .foregroundStyle(Color.secondary)
             .lineLimit(isLarge ? nil : 1)
@@ -114,7 +115,8 @@ private struct ResultRow: View {
     .padding(.vertical, 2)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(
-      "\(hit.paneTitle), \(hit.hostName), \(hit.location), \(hit.match.snippet.text)")
+      [hit.paneTitle, hit.hostName, hit.location, hit.match.snippet.text]
+        .filter { !$0.isEmpty }.joined(separator: ", "))
   }
 
   /// The snippet with an ellipsis at each cut end and the match in bold.

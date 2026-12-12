@@ -242,8 +242,9 @@ struct TranscriptSearchModelTests {
   @Test("a new submit cancels the search in flight, which then writes nothing")
   func aNewSubmitCancelsTheOld() async throws {
     let model = TranscriptSearchModel()
+    let cancellations = Cancellations()
     let slow = TranscriptReader(run: { command in
-      if command.contains("zebrafish") { try await Task.sleep(for: .seconds(30)) }
+      if command.contains("zebrafish") { try await cancellations.sleep() }
       return try await Self.conversation.run(command)
     })
     let hosts = [Self.input(Self.workbox, "workbox", panes: [Self.pane("p2")], reader: { _ in slow })]
@@ -261,13 +262,15 @@ struct TranscriptSearchModelTests {
     #expect(query.text == "connection pool")
     #expect(results.hits.count == 2)
     #expect(results.failures.isEmpty)
+    #expect(await cancellations.seen == 1, "the first search's command ran on")
   }
 
   @Test("clearing cancels the search and returns to idle; a short query sends nothing")
   func clearingAndShortQueries() async throws {
     let model = TranscriptSearchModel()
+    let cancellations = Cancellations()
     let slow = TranscriptReader(run: { command in
-      try await Task.sleep(for: .seconds(30))
+      try await cancellations.sleep()
       return try await Self.conversation.run(command)
     })
     let hosts = [Self.input(Self.workbox, "workbox", panes: [Self.pane("p2")], reader: { _ in slow })]
@@ -276,6 +279,7 @@ struct TranscriptSearchModelTests {
     model.clear()
     await first.value
     #expect(model.phase == .idle)
+    #expect(await cancellations.seen == 1, "the cleared search's command ran on")
 
     model.submit("po", hosts: hosts, unconnectedHosts: 0)
     #expect(model.phase == .tooShort)
@@ -286,4 +290,22 @@ struct TranscriptSearchModelTests {
 private actor Listings {
   private(set) var seen = 0
   func count() { seen += 1 }
+}
+
+/// A runner's wait that only a cancellation ends early, and how many it saw.
+///
+/// The wait outlasts nothing a test waits for: without a cancel the late answer is dropped
+/// by the model's generation check, so only this count proves the cancel reached the host
+/// command.
+private actor Cancellations {
+  private(set) var seen = 0
+
+  func sleep() async throws {
+    do {
+      try await Task.sleep(for: .seconds(30))
+    } catch {
+      seen += 1
+      throw error
+    }
+  }
 }

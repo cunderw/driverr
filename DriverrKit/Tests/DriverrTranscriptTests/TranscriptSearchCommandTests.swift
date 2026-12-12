@@ -96,6 +96,15 @@ struct TranscriptSearchCommandTests {
       + #""text_elements":[]}]},"cwd":"/Users/x/dev/driverr"}}"#
   }
 
+  /// The model-input copy of a person's message, which a real rollout writes beside the
+  /// `item_completed` event. Its metadata carries `"type":"user"`, the Claude user record's
+  /// marker, so it is the line a Claude branch would take.
+  static func codexResponseItem(_ text: String) -> String {
+    #"{"timestamp":"2026-12-02T09:00:01.000Z","type":"response_item","payload":{"#
+      + #""type":"message","role":"user","content":[{"type":"input_text","#
+      + #""text":"\#(quoted(text))"}],"content_item_metadata":[{"provenance":{"type":"user"}}]}}"#
+  }
+
   static func codexAgent(_ text: String, id: String) -> String {
     #"{"timestamp":"2026-12-02T09:01:00.000Z","ordinal":4,"type":"event_msg","payload":{"#
       + #""type":"item_completed","thread_id":"t-1","turn_id":"tu-1","item":{"type":"AgentMessage","#
@@ -125,7 +134,12 @@ struct TranscriptSearchCommandTests {
 
   /// A reader whose runner hands the command to `shell -c`, as the exec channel does.
   private static func reader(shell: String = "/bin/sh") -> TranscriptReader {
-    TranscriptReader(run: { command in
+    TranscriptReader(run: { command in try await run(command, shell: shell) })
+  }
+
+  private static func run(_ command: String, shell: String = "/bin/sh") async throws
+    -> CommandResult
+  {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: shell)
       process.arguments = ["-c", command]
@@ -146,7 +160,6 @@ struct TranscriptSearchCommandTests {
         standardError: String(
           decoding: error.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self),
         exitStatus: Int(status))
-    })
   }
 
   private static func search(
@@ -235,9 +248,12 @@ struct TranscriptSearchCommandTests {
       "rollout.jsonl",
       [
         Self.codexUser("rebuild the wiki index", id: "01a0-user"),
+        Self.codexResponseItem("rebuild the wiki index"),
         Self.codexAgent("The wiki INDEX is rebuilt.", id: "01a0-agent"),
       ])
     let answer = try await Self.search("wiki index", in: [file])
+    // The response item is neither a match nor a record after one.
+    #expect(answer.matches.count == 2)
     #expect(answer.matches.map(\.recordID) == ["01a0-user", "01a0-agent"])
     #expect(answer.matches.map(\.speechRecordsAfter) == [1, 0])
   }
@@ -251,14 +267,17 @@ struct TranscriptSearchCommandTests {
       [
         Self.human(#"run "make" in C:\dev\pool please"#, uuid: "u-1"),
         Self.human("make in C dev pool", uuid: "u-2"),
+        Self.human("pass --force-pool here", uuid: "u-3"),
       ])
     let quote = try await Self.search(#""make" in"#, in: [file])
     #expect(quote.matches.map(\.recordID) == ["u-1"])
     #expect(quote.matches.first?.snippet.text == #"run "make" in C:\dev\pool please"#)
     let backslash = try await Self.search(#"C:\dev"#, in: [file])
     #expect(backslash.matches.map(\.recordID) == ["u-1"])
-    // A query that opens with `-` is a pattern, not an option to `grep`.
-    #expect(try await Self.search("-in C:", in: [file]).matches.isEmpty)
+    // A query that opens with `-` is a pattern, not an option to `grep`, which would fail
+    // and find nothing.
+    let dash = try await Self.search("--force-pool", in: [file])
+    #expect(dash.matches.map(\.recordID) == ["u-3"])
   }
 
   @Test("a file that is gone is reported missing, and the others are still searched")
@@ -321,6 +340,47 @@ struct TranscriptSearchCommandTests {
       #expect(answer.matches.map(\.recordID) == ["u-1", "u-2"], "\(shell)")
       #expect(answer.missing == [1], "\(shell)")
     }
+  }
+
+  // MARK: - The fixture host's copy
+
+  /// `FakeTranscriptHost` ports `searchProgram` to Swift so UI tests get real answers. Both
+  /// run here over one file holding every kind of line above, and must print the same lines.
+  @Test(
+    "the fixture host answers as the real program does",
+    arguments: ["connection pool", "wiki index", "zebrafish", "--force-pool", #""make" in"#,
+      "pool"])
+  func theFixtureHostMatchesTheProgram(text: String) async throws {
+    let scratch = Scratch()
+    defer { scratch.remove() }
+    let side = String(repeating: "a \"q\" é\n", count: 40)
+    let lines = [
+      Self.human("make the Connection Pool async", uuid: "u-1"),
+      Self.humanBlocks("and the connection pool tests", uuid: "u-2"),
+      Self.thinking("the connection pool is shared", uuid: "a-0"),
+      Self.toolUse(command: "grep connection pool", uuid: "a-1"),
+      Self.toolResult("connection pool: 3 hits", uuid: "u-3"),
+      Self.assistant("The connection pool is async now.", uuid: "a-2"),
+      Self.human("connection pool meta", uuid: "u-4", extra: #""isMeta":true,"#),
+      Self.assistant("connection pool aside", uuid: "a-3", extra: #""isSidechain":true,"#),
+      Self.human(#"run "make" in C:\dev\pool, pass --force-pool here"#, uuid: "u-5"),
+      Self.human(side + "zebrafish" + side, uuid: "u-6"),
+      Self.codexUser("rebuild the wiki index", id: "01a0-user"),
+      Self.codexResponseItem("rebuild the wiki index"),
+      Self.codexAgent("The wiki INDEX is rebuilt, and the pool too.", id: "01a0-agent"),
+    ]
+    let file = try scratch.file("a.jsonl", lines)
+    let query = try #require(TranscriptSearchQuery(text))
+
+    let command = try #require(
+      TranscriptCommands.searchCommand(query: query.jsonEscaped, paths: [file.path]))
+    let real = try await Self.run(command).standardOutput
+      .split(separator: "\n").map(String.init).filter { !$0.hasPrefix("!") }
+    let fake = FakeTranscriptHost.searchLines(
+      lines, index: 0, folded: Array(TranscriptSearchQuery.folded(query.jsonEscaped).utf8))
+
+    #expect(!real.isEmpty, "the fixture has no line for \(text)")
+    #expect(fake == real)
   }
 
   @Test("no files, no round trip")

@@ -754,6 +754,9 @@ enum TranscriptCommands {
   /// - Claude `assistant` records with no `isMeta:true` and no `isSidechain:true`. Their text
   ///   is every `{"type":"text","text":…}` block, the order every real record writes. Never
   ///   `tool_use` input, whose own keys can be called `text`, and never `thinking`.
+  /// - Both Claude kinds only on a line with a `uuid`, which only Claude records carry. A
+  ///   Codex `response_item` holds `"provenance":{"type":"user"}` and would read as a user
+  ///   record without it.
   /// - Codex `item_completed` events whose item is a `UserMessage` or an `AgentMessage`.
   ///   Their text is every `text` value. The record id is the line's first `"id":"`, the
   ///   item's own: `thread_id`, `turn_id` and `client_id` do not match it, and an `id` inside
@@ -826,14 +829,14 @@ enum TranscriptCommands {
         sp = 1
         l = tolower($0)
         if (index(l, q)) f = look($0, l, "\"text\":\"")
-      } else if (/"type":"user"/ && !/"toolUseResult":/ && !/"tool_use_id":/ && !/"isMeta":true/ && !/"isSidechain":true/) {
+      } else if (/"uuid":"/ && /"type":"user"/ && !/"toolUseResult":/ && !/"tool_use_id":/ && !/"isMeta":true/ && !/"isSidechain":true/) {
         sp = 1
         l = tolower($0)
         if (index(l, q)) {
           f = look($0, l, "\"content\":\"")
           if (!f) f = look($0, l, "\"text\":\"")
         }
-      } else if (/"type":"assistant"/ && !/"isMeta":true/ && !/"isSidechain":true/) {
+      } else if (/"uuid":"/ && /"type":"assistant"/ && !/"isMeta":true/ && !/"isSidechain":true/) {
         sp = 1
         l = tolower($0)
         if (index(l, q)) {

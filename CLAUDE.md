@@ -18,7 +18,8 @@ be refusable. The first surface is on the list because the owner asked for it: s
 want an agent's output as the raw TUI, and switching every pane by hand does not scale. It
 sets only the first surface. A pane switched by hand keeps its own choice
 (`PaneSurfaceMemory`), a pane with no agent always opens on the terminal, and Reply always
-opens the chat. A transcript search result opens the chat and the pane remembers it, as Reply does. An eighth setting still has to argue its case. Driverr is **not a paid
+opens the chat. A transcript search result opens the chat and the pane remembers it, as
+Reply does. An eighth setting still has to argue its case. Driverr is **not a paid
 product**. It is described as an SSH client everywhere: herdr's and tmux's own persistence
 covers reattachment, so there is no mosh support and none is planned.
 

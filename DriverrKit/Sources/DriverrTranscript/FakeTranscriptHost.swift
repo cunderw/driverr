@@ -908,25 +908,31 @@ public struct FakeTranscriptHost: Sendable {
         continue
       }
       out.append("!\(index)\t\(TranscriptSearchAnswer.lookedWord)")
-      var speech = 0
-      var found: [(id: String, at: String, position: Int, cut: SearchCut)] = []
-      for line in lines {
-        guard let kind = Self.speechKind(of: line) else { continue }
-        speech += 1
-        guard let cut = Self.searchMatch(in: line, kind: kind, query: folded) else { continue }
-        let id = Self.firstValue(of: kind == .codex ? #""id":""# : #""uuid":""#, in: line) ?? "?"
-        let at = Self.firstValue(of: #""timestamp":""#, in: line) ?? "?"
-        found.append((id, at, speech, cut))
-      }
-      for hit in found.suffix(TranscriptCommands.searchMatchesPerFile) {
-        out.append(
-          [
-            "\(index)", hit.id, hit.at, "\(speech - hit.position)",
-            hit.cut.isCutBefore ? "1" : "0", hit.cut.isCutAfter ? "1" : "0", hit.cut.snippet,
-          ].joined(separator: "\t"))
-      }
+      out += Self.searchLines(lines, index: index, folded: folded)
     }
     return out.isEmpty ? "" : out.joined(separator: "\n") + "\n"
+  }
+
+  /// `searchProgram` over one file's lines: its match lines, as the host prints them.
+  ///
+  /// Internal, so a kit test can hold it against the real program on the same lines.
+  static func searchLines(_ lines: [String], index: Int, folded: [UInt8]) -> [String] {
+    var speech = 0
+    var found: [(id: String, at: String, position: Int, cut: SearchCut)] = []
+    for line in lines {
+      guard let kind = speechKind(of: line) else { continue }
+      speech += 1
+      guard let cut = searchMatch(in: line, kind: kind, query: folded) else { continue }
+      let id = firstValue(of: kind == .codex ? #""id":""# : #""uuid":""#, in: line) ?? "?"
+      let at = firstValue(of: #""timestamp":""#, in: line) ?? "?"
+      found.append((id, at, speech, cut))
+    }
+    return found.suffix(TranscriptCommands.searchMatchesPerFile).map { hit in
+      [
+        "\(index)", hit.id, hit.at, "\(speech - hit.position)",
+        hit.cut.isCutBefore ? "1" : "0", hit.cut.isCutAfter ? "1" : "0", hit.cut.snippet,
+      ].joined(separator: "\t")
+    }
   }
 
   /// The kinds of speech record `searchProgram` reads, by the same raw-byte tests.
@@ -938,6 +944,9 @@ public struct FakeTranscriptHost: Sendable {
     {
       return .codex
     }
+    // Only a Claude record carries `uuid`. A Codex `response_item` carries `"type":"user"`
+    // in its metadata.
+    guard line.contains(#""uuid":""#) else { return nil }
     let injected = line.contains(#""isMeta":true"#) || line.contains(#""isSidechain":true"#)
     if line.contains(#""type":"user""#), !injected, !line.contains(#""toolUseResult":"#),
       !line.contains(#""tool_use_id":"#)
