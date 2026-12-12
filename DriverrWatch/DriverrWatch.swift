@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import DriverrCore
 import SwiftUI
 import WidgetKit
@@ -6,6 +7,17 @@ import WidgetKit
 @main
 struct DriverrWatch: WidgetBundle {
   var body: some Widget { BlockedPaneActivityWidget() }
+}
+
+/// Puts `DriverrCore`'s intents in this extension's App Intents metadata, so the card's
+/// Approve and Deny buttons name an intent the system knows.
+struct DriverrWatchIntents: AppIntentsPackage {
+  static var includedPackages: [any AppIntentsPackage.Type] { [DriverrCoreIntents.self] }
+}
+
+// SPIKE: compiled, never drawn.
+private struct SpikeAnswerButton: View {
+  var body: some View { Button(intent: AnswerPermissionPromptIntent()) { Text("Approve") } }
 }
 
 struct BlockedPaneActivityWidget: Widget {

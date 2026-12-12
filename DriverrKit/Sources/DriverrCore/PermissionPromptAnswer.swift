@@ -138,3 +138,37 @@ extension ToolCall {
     return "\(name)\u{1F}\(target ?? "")"
   }
 }
+
+/// One answer to one card's prompt, as a surface outside the app hands it over: the Live
+/// Activity's Approve or Deny (`AnswerPermissionPromptIntent`).
+public struct PermissionPromptAnswerRequest: Hashable, Sendable {
+  public let hostID: UUID
+  public let paneID: String
+  public let card: PermissionPromptCard
+  public let answer: PermissionAnswer
+
+  public init(hostID: UUID, paneID: String, card: PermissionPromptCard, answer: PermissionAnswer) {
+    self.hostID = hostID
+    self.paneID = paneID
+    self.card = card
+    self.answer = answer
+  }
+
+  /// The request an intent's string parameters name, or `nil` when any is missing or this
+  /// build does not understand it. An intent can outlive the build that drew its button.
+  public init?(
+    hostID: String?, paneID: String?, paneWitness: String?, promptWitness: String?,
+    answer: String?
+  ) {
+    guard let hostID = hostID.flatMap(UUID.init(uuidString:)),
+      let paneID, !paneID.isEmpty,
+      let paneWitness, !paneWitness.isEmpty,
+      let promptWitness, !promptWitness.isEmpty,
+      let answer = answer.flatMap(PermissionAnswer.init(rawValue:))
+    else { return nil }
+    self.init(
+      hostID: hostID, paneID: paneID,
+      card: PermissionPromptCard(paneWitness: paneWitness, promptWitness: promptWitness),
+      answer: answer)
+  }
+}

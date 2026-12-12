@@ -90,6 +90,12 @@ struct DriverrApp: App {
       presenter: TerminalPresenter.shared)
     AppDependencyManager.shared.add(dependency: needsYou)
 
+    // The Live Activity's Approve and Deny, on the path a notification's action takes. From
+    // `init` for the reason the dependency above is: the intent can run right after launch.
+    AnswerPermissionPromptIntent.handler = { request in
+      LiveActivityAnswerRouter.route(request, to: TerminalPresenter.shared)
+    }
+
     #if DEBUG
     // `-uiTestingOpen <paneID>` is requested from `init`, before any body runs, so
     // `LaunchUITests` drives the same pre-configure route a notification tap takes. The seed
