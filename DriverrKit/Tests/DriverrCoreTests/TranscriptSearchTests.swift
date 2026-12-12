@@ -1,0 +1,166 @@
+import DriverrCore
+import Foundation
+import Testing
+
+/// The transcript search's query rules, its reading of the host's answer, and its ordering.
+struct TranscriptSearchTests {
+  private static func query(_ text: String) throws -> TranscriptSearchQuery {
+    try #require(TranscriptSearchQuery(text))
+  }
+
+  // MARK: - The query
+
+  @Test("a query under three characters, after trimming, starts no search")
+  func shortQueriesAreRefused() {
+    #expect(TranscriptSearchQuery("ab") == nil)
+    #expect(TranscriptSearchQuery("  ab \n") == nil)
+    #expect(TranscriptSearchQuery("   ") == nil)
+    #expect(TranscriptSearchQuery(" abc ")?.text == "abc")
+  }
+
+  @Test("the query reaches the host escaped as a JSON string body")
+  func theQueryIsEscapedForAJSONStringBody() throws {
+    #expect(try Self.query(#"say "hi""#).jsonEscaped == #"say \"hi\""#)
+    #expect(try Self.query(#"C:\dev"#).jsonEscaped == #"C:\\dev"#)
+    #expect(try Self.query("a\tb c").jsonEscaped == #"a\tb c"#)
+    #expect(try Self.query("a\u{1B}[0m").jsonEscaped == #"a\u001b[0m"#)
+    // Non-ASCII is written as itself, as Node and serde write it.
+    #expect(try Self.query("café au lait").jsonEscaped == "café au lait")
+  }
+
+  @Test("case folds ASCII only, as awk's tolower does under LC_ALL=C")
+  func caseFoldsASCIIOnly() throws {
+    #expect(TranscriptSearchQuery.folded("Pool ÉCLAIR") == "pool Éclair")
+    #expect(try Self.query("POOL").isFound(in: "the connection pool"))
+    #expect(try !Self.query("éclair").isFound(in: "ÉCLAIR"))
+  }
+
+  // MARK: - Reading the answer
+
+  @Test("markers and matches are read; anything else is dropped")
+  func theAnswerIsRead() throws {
+    let query = try Self.query("pool")
+    let output = """
+      !0\tlooked
+      0\tuuid-1\t2026-12-01T10:00:00.123Z\t4\t1\t0\tmake the connection pool async
+      !1\tmissing
+      zsh: no such file
+      0\tbroken line
+      !2\tsomething
+      """
+    let answer = TranscriptSearchAnswer.parse(output, query: query)
+    #expect(answer.looked == [0])
+    #expect(answer.missing == [1])
+    let match = try #require(answer.matches.first)
+    #expect(answer.matches.count == 1)
+    #expect(match.fileIndex == 0)
+    #expect(match.recordID == "uuid-1")
+    #expect(match.speechRecordsAfter == 4)
+    #expect(match.snippet.text == "make the connection pool async")
+    #expect(match.snippet.isCutBefore)
+    #expect(!match.snippet.isCutAfter)
+    let expected = try Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+      .parse("2026-12-01T10:00:00.123Z")
+    #expect(match.timestamp == expected)
+  }
+
+  @Test("a snippet is decoded: quote, backslash, tab, newline and non-ASCII")
+  func theSnippetIsDecoded() throws {
+    let query = try Self.query(#"say "hi""#)
+    let line = "0\tid\t?\t0\t0\t0\t"
+      + #"then say \"hi\" to C:\\dev\tnow\nnext \u00e9t\u00e9 \ud83d\ude00"#
+    let answer = TranscriptSearchAnswer.parse(line, query: query)
+    let match = try #require(answer.matches.first)
+    // Every run of whitespace shows as one space.
+    #expect(match.snippet.text == #"then say "hi" to C:\dev now next été 😀"#)
+    #expect(match.timestamp == nil)
+  }
+
+  @Test("a broken escape or surrogate at a cut edge is trimmed, not shown")
+  func brokenEdgesAreTrimmed() {
+    // A cut escape at the end: `\u00` with too few digits, and a lone backslash.
+    #expect(
+      TranscriptSearchAnswer.decodedSnippet(#"pool time \u00"#, isCutBefore: false, isCutAfter: true)
+        == "pool time ")
+    #expect(
+      TranscriptSearchAnswer.decodedSnippet(#"pool time \"#, isCutBefore: false, isCutAfter: true)
+        == "pool time ")
+    // A high surrogate with its low half cut off, and a low half whose high half was cut.
+    #expect(
+      TranscriptSearchAnswer.decodedSnippet(#"pool \ud83d"#, isCutBefore: false, isCutAfter: true)
+        == "pool ")
+    #expect(
+      TranscriptSearchAnswer.decodedSnippet(#"\ude00 pool"#, isCutBefore: true, isCutAfter: false)
+        == " pool")
+    // A UTF-8 sequence the host's byte cut split, which arrives as U+FFFD.
+    #expect(
+      TranscriptSearchAnswer.decodedSnippet("\u{FFFD}\u{FFFD}t\u{E9} pool \u{FFFD}", isCutBefore: true, isCutAfter: true)
+        == "t\u{E9} pool ")
+    // Not at a cut edge, a replacement character is the text's own and stays.
+    #expect(
+      TranscriptSearchAnswer.decodedSnippet("\u{FFFD} pool", isCutBefore: false, isCutAfter: false)
+        == "\u{FFFD} pool")
+  }
+
+  @Test("a match whose decoded snippet does not hold the query is dropped")
+  func aMatchInsideAnEscapeIsDropped() throws {
+    // The host found `nfoo` in the escaped `\nfoo`, which decodes to a newline and `foo`.
+    let query = try Self.query("nfoo")
+    let answer = TranscriptSearchAnswer.parse(#"0"# + "\tid\t?\t0\t0\t0\t" + #"bar\nfoo"#, query: query)
+    #expect(answer.matches.isEmpty)
+  }
+
+  @Test("the match's range in the snippet is found under the fold")
+  func theMatchRangeIsFound() throws {
+    let snippet = TranscriptSearchSnippet(
+      text: "Café: the Connection Pool", isCutBefore: false, isCutAfter: false)
+    let range = try #require(snippet.rangeOfMatch(for: try Self.query("connection pool")))
+    #expect(snippet.text[range] == "Connection Pool")
+  }
+
+  // MARK: - Ordering
+
+  private static func hit(_ id: String, host: String = "workbox", at seconds: TimeInterval?)
+    -> TranscriptSearchHit
+  {
+    TranscriptSearchHit(
+      hostID: UUID(), hostName: host, paneID: "w1:p1", paneTitle: "pane", location: "~/dev",
+      match: TranscriptSearchMatch(
+        fileIndex: 0, recordID: id,
+        timestamp: seconds.map { Date(timeIntervalSince1970: $0) }, speechRecordsAfter: 0,
+        snippet: TranscriptSearchSnippet(text: "x", isCutBefore: false, isCutAfter: false)))
+  }
+
+  @Test("hits merge newest first across hosts; no time goes last, in the order given")
+  func hitsMergeNewestFirst() {
+    let merged = TranscriptSearchResults.merged([
+      Self.hit("a", at: 100),
+      Self.hit("none-1", at: nil),
+      Self.hit("b", host: "beta", at: 300),
+      Self.hit("c", at: 200),
+      Self.hit("none-2", host: "beta", at: nil),
+      Self.hit("d", at: 200),
+    ])
+    #expect(merged.map(\.match.recordID) == ["b", "c", "d", "a", "none-1", "none-2"])
+  }
+
+  @Test("the footer names skipped panes and hosts not connected, and nothing when complete")
+  func theFooterNamesWhatWasNotSearched() {
+    #expect(TranscriptSearchCopy.footer(skippedPanes: 0, unconnectedHosts: 0) == nil)
+    #expect(
+      TranscriptSearchCopy.footer(skippedPanes: 1, unconnectedHosts: 0) == "1 pane not searched.")
+    #expect(
+      TranscriptSearchCopy.footer(skippedPanes: 2, unconnectedHosts: 1)
+        == "2 panes not searched. 1 host not connected.")
+  }
+
+  @Test("a failure on an added machine is named with its host")
+  func aMachineFailureIsNamedWithItsHost() {
+    let host = TranscriptSearchFailure(
+      hostID: UUID(), hostName: "workbox", machine: nil, reason: "gone")
+    let machine = TranscriptSearchFailure(
+      hostID: UUID(), hostName: "workbox", machine: "studio", reason: "gone")
+    #expect(TranscriptSearchCopy.failed(host) == "Could not search workbox")
+    #expect(TranscriptSearchCopy.failed(machine) == "Could not search studio on workbox")
+  }
+}

@@ -172,6 +172,19 @@ struct MachineCoverageTests {
     #expect(session.blockedPanesNewestFirst.map(\.id) == ["core:bee/t1"])
   }
 
+  @Test("the transcript search lists the machine's terminal once, under its own host")
+  func searchedOnce() async throws {
+    let registry = ConnectionRegistry(notifications: NotificationCenter())
+    _ = await connect(adder, tree: adderTree, on: registry)
+    _ = await connect(bee, tree: beeTree(), on: registry)
+
+    let inputs = TranscriptSearchModel.inputs(from: registry, hosts: [adder, bee, em])
+
+    #expect(inputs.hosts.map(\.name) == ["adder", "bee"])
+    #expect(inputs.hosts.map { $0.panes.map(\.id) } == [["core:t1"], ["core:t1"]])
+    #expect(inputs.unconnected == 1)
+  }
+
   @Test("a host with no core tree covers nothing")
   func noCoreNoCover() async throws {
     let registry = ConnectionRegistry(notifications: NotificationCenter())

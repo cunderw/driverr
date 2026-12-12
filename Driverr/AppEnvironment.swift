@@ -307,8 +307,21 @@ struct AppEnvironment {
           script: FakeControl.blockingScript, canStartAgent: true, agentStart: agentStartBehaviour,
           modeCycle: isModeCycle ? FakeControl.modeCycleScreens : nil)
       },
-      makeTranscriptReader: { _ in
-        TranscriptReader(run: AppEnvironment.launchRunner)
+      makeTranscriptReader: { transport in
+        let run = AppEnvironment.launchRunner
+        guard isSearchFailing else { return TranscriptReader(run: run) }
+        // `-uiTestingSearchFails`: the second seeded host refuses the transcript search and
+        // answers everything else, so the search names it as a failed host. Told by the
+        // host this transport connected to, because every host shares the fixture.
+        return TranscriptReader(run: { command in
+          if command.contains(TranscriptReader.searchCommandMarker),
+            let fake = transport as? FakeSSHTransport,
+            await fake.connectionAttempts.last?.id == DriverrCore.Host.uiTestSecondSeed.id
+          {
+            throw AppError.channelFailed(reason: "The connection to the host was lost.")
+          }
+          return try await run(command)
+        })
       },
       // Nothing from a UI run reaches the system notification centre. See
       // `SilentNotificationCenter`.
@@ -383,6 +396,12 @@ struct AppEnvironment {
   }
 
   // MARK: - Installing a key
+
+  /// `-uiTestingSearchFails`: the second seeded host refuses the transcript search. See
+  /// `makeTranscriptReader` above.
+  static var isSearchFailing: Bool {
+    ProcessInfo.processInfo.arguments.contains("-uiTestingSearchFails")
+  }
 
   /// `-uiTestingKeyInstallFails`: the host's `~/.ssh` is on a read-only file system, so the
   /// install fails with the message a real host gives.

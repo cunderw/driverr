@@ -729,6 +729,180 @@ enum TranscriptCommands {
     ].joined(separator: "; ")
   }
 
+  // MARK: - Searching
+
+  /// The environment variable that carries the query, and the part of `searchCommand` no
+  /// other command carries, so `FakeTranscriptHost` can key on it.
+  static let searchVariable = "DRIVERR_SEARCH"
+
+  /// How many matching records one file reports, the newest. Bounds the answer for a file
+  /// that mentions the query in every turn.
+  static let searchMatchesPerFile = 20
+
+  /// How many bytes of a string a snippet keeps before the match, and after it.
+  static let snippetBytesBefore = 60
+  static let snippetBytesAfter = 120
+
+  /// The `awk` program that finds the query in one session file's speech.
+  ///
+  /// **Only speech records count**, and only text inside them:
+  ///
+  /// - Claude `user` records with no `toolUseResult`, no `tool_use_id`, no `isMeta:true` and
+  ///   no `isSidechain:true`. Their text is `message.content` when it is a string, and every
+  ///   `text` value. With tool results kept out, a `user` record holds no other strings
+  ///   under those keys.
+  /// - Claude `assistant` records with no `isMeta:true` and no `isSidechain:true`. Their text
+  ///   is every `{"type":"text","text":…}` block, the order every real record writes. Never
+  ///   `tool_use` input, whose own keys can be called `text`, and never `thinking`.
+  /// - Both Claude kinds only on a line with a `uuid`, which only Claude records carry. A
+  ///   Codex `response_item` holds `"provenance":{"type":"user"}` and would read as a user
+  ///   record without it.
+  /// - Codex `item_completed` events whose item is a `UserMessage` or an `AgentMessage`.
+  ///   Their text is every `text` value. The record id is the line's first `"id":"`, the
+  ///   item's own: `thread_id`, `turn_id` and `client_id` do not match it, and an `id` inside
+  ///   the text is escaped.
+  ///
+  /// **Never the envelope.** Every Claude record carries `cwd` and `gitBranch`, so a match on
+  /// the raw line would find a repository's name in every record.
+  ///
+  /// Raw-byte matching on the keys is safe for `recordSelector`'s reason. Each text value is
+  /// walked with JSON's escape rule (`\` takes the next byte), as `codexOutcomeProgram` walks
+  /// a command, so an escaped quote does not end it.
+  ///
+  /// The query arrives JSON-escaped in `ENVIRON`, never through `-v`, which expands escape
+  /// sequences and would turn `\n` into a newline. Both sides go through `tolower`, which
+  /// under `LC_ALL=C` folds ASCII only; `TranscriptSearchQuery.folded` is the phone's copy.
+  ///
+  /// The snippet is cut on escape boundaries (`al`), never inside `\uXXXX` or `\"`. It can
+  /// still split a UTF-8 sequence; `TranscriptSearchAnswer.decodedSnippet` trims that.
+  ///
+  /// The last `searchMatchesPerFile` matches are kept in a ring and printed at the end, with
+  /// how many speech records follow each, in `TranscriptSearchAnswer`'s line format.
+  static let searchProgram = #"""
+    function se(s, i,    n, c) {
+      n = length(s)
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i += 2; continue }
+        if (c == "\"") return i
+        i++
+      }
+      return 0
+    }
+    function al(b, t,    j, c) {
+      j = 1
+      while (j < t) {
+        c = substr(b, j, 1)
+        if (c == "\\") j += (substr(b, j + 1, 1) == "u") ? 6 : 2
+        else j++
+      }
+      return j
+    }
+    function look(s, l, key,    o, p, st, e, b, k, t0, t1, a, z) {
+      o = 0
+      while ((p = index(substr(l, o + 1), key)) > 0) {
+        st = o + p + length(key)
+        e = se(s, st)
+        if (e == 0) return 0
+        k = index(substr(l, st, e - st), q)
+        if (k > 0) {
+          b = substr(s, st, e - st)
+          t0 = k - \#(snippetBytesBefore)
+          if (t0 < 1) t0 = 1
+          a = al(b, t0)
+          t1 = k + length(q) + \#(snippetBytesAfter)
+          if (t1 > length(b)) z = length(b) + 1
+          else z = al(b, t1)
+          hb = (a > 1) ? 1 : 0
+          ha = (z <= length(b)) ? 1 : 0
+          sn = substr(b, a, z - a)
+          return 1
+        }
+        o = e
+      }
+      return 0
+    }
+    BEGIN { q = tolower(ENVIRON["\#(searchVariable)"]); n = 0; m = 0; K = \#(searchMatchesPerFile) }
+    {
+      sp = 0; f = 0
+      if (/"type":"item_completed"/ && /"type":"UserMessage"|"type":"AgentMessage"/) {
+        sp = 1
+        l = tolower($0)
+        if (index(l, q)) f = look($0, l, "\"text\":\"")
+      } else if (/"uuid":"/ && /"type":"user"/ && !/"toolUseResult":/ && !/"tool_use_id":/ && !/"isMeta":true/ && !/"isSidechain":true/) {
+        sp = 1
+        l = tolower($0)
+        if (index(l, q)) {
+          f = look($0, l, "\"content\":\"")
+          if (!f) f = look($0, l, "\"text\":\"")
+        }
+      } else if (/"uuid":"/ && /"type":"assistant"/ && !/"isMeta":true/ && !/"isSidechain":true/) {
+        sp = 1
+        l = tolower($0)
+        if (index(l, q)) {
+          f = look($0, l, "\"type\":\"text\",\"text\":\"")
+        }
+      }
+      if (!sp) next
+      n++
+      if (!f) next
+      id = "?"
+      if (/"type":"item_completed"/) {
+        if (match($0, /"id":"[^"]*"/)) id = substr($0, RSTART + 6, RLENGTH - 7)
+      } else if (match($0, /"uuid":"[^"]*"/)) id = substr($0, RSTART + 8, RLENGTH - 9)
+      ts = "?"
+      if (match($0, /"timestamp":"[^"]*"/)) ts = substr($0, RSTART + 13, RLENGTH - 14)
+      m++
+      r = m % K
+      ri[r] = id; rt[r] = ts; rn[r] = n; rb[r] = hb; ra[r] = ha; rs[r] = sn
+    }
+    END {
+      lo = m - K + 1
+      if (lo < 1) lo = 1
+      for (j = lo; j <= m; j++) {
+        r = j % K
+        printf "%s\t%s\t%s\t%d\t%d\t%d\t%s\n", i, ri[r], rt[r], n - rn[r], rb[r], ra[r], rs[r]
+      }
+    }
+    """#
+
+  /// Finds the query in each file's speech, in one round trip. `TranscriptSearchAnswer.parse`
+  /// reads the answer; its comment has the line format.
+  ///
+  /// Per file, a marker line first: `!<index><TAB>looked`, or `missing` when the file is gone.
+  /// Then `grep -qiF`, so a file with no match costs one pass and nothing more. Only a file
+  /// that holds the query anywhere gets the `awk` pass, which reads the whole file: the host's
+  /// disk reads are free, and only matches cross the wire.
+  ///
+  /// The query is the JSON-escaped form (`TranscriptSearchQuery.jsonEscaped`), because the
+  /// file holds escaped text. `grep -e` so a query that opens with `-` is not an option, and
+  /// `-F` so it is not a pattern. `LC_ALL=C` makes both tools compare bytes and fold ASCII.
+  ///
+  /// `nil` for an empty list, so no round trip is spent on it. Always exits 0: a missing file
+  /// and a file with no match are answers.
+  static func searchCommand(query: String, paths: [String]) -> String? {
+    guard !paths.isEmpty else { return nil }
+    let calls = paths.enumerated().map { index, path in
+      "driverr_search \(index) \(shellQuoted(path))"
+    }
+    return [
+      "\(searchVariable)=\(shellQuoted(query))",
+      "export \(searchVariable)",
+      "LC_ALL=C",
+      "export LC_ALL",
+      "a=\(shellQuoted(searchProgram))",
+      // **`{` carries its first statement on the same element**, as `then` and `do` do in
+      // `skillsCommand`. `return 0` after each answer, so the function's status is never a
+      // failed test's.
+      "driverr_search() { if [ ! -f \"$2\" ]; then printf '!%s\\tmissing\\n' \"$1\"; return 0; fi",
+      "printf '!%s\\tlooked\\n' \"$1\"",
+      "grep -qiF -e \"$\(searchVariable)\" \"$2\" 2>/dev/null || return 0",
+      "awk -v i=\"$1\" \"$a\" \"$2\" 2>/dev/null",
+      "return 0; }",
+    ]
+    .joined(separator: "; ") + "; " + calls.joined(separator: "; ") + "; exit 0"
+  }
+
   // MARK: - Codex rollouts
 
   /// Prints `payload.cwd`, `payload.thread_source` and `payload.id`, tab-separated, from a

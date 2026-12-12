@@ -32,8 +32,9 @@ final class PaneTranscriptCache {
     self.onStopReport = onStopReport
   }
 
-  /// The reader that reaches the computer this pane is on.
-  private func reader(for pane: Pane) -> TranscriptReader {
+  /// The reader that reaches the computer this pane is on. The transcript search sends each
+  /// file's search through it, so a file is always searched on the computer that holds it.
+  func reader(for pane: Pane) -> TranscriptReader {
     machineReader(pane) ?? reader
   }
 

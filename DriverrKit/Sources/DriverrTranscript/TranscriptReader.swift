@@ -725,6 +725,28 @@ public struct TranscriptReader: Sendable {
     return SubagentList(total: total, summaries: summaries)
   }
 
+  // MARK: - Searching
+
+  /// A string only `search`'s command carries, so a fake runner outside this module can tell
+  /// that command apart, as `-uiTestingSearchFails` does.
+  public static let searchCommandMarker = TranscriptCommands.searchVariable + "="
+
+  /// Where `query` occurs in the speech of each file, in one round trip. See
+  /// `TranscriptCommands.searchCommand`.
+  ///
+  /// Every file must be on the computer this reader reaches. A match's `fileIndex` is its
+  /// file's index in `files`. An empty list costs no round trip. A channel failure throws.
+  public func search(_ query: TranscriptSearchQuery, in files: [TranscriptFile]) async throws
+    -> TranscriptSearchAnswer
+  {
+    guard
+      let command = TranscriptCommands.searchCommand(
+        query: query.jsonEscaped, paths: files.map(\.path))
+    else { return TranscriptSearchAnswer() }
+    let result = try await execute(command)
+    return TranscriptSearchAnswer.parse(result.standardOutput, query: query)
+  }
+
   // MARK: - Reading it
 
   /// How many turns a first page aims for.
