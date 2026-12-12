@@ -245,12 +245,21 @@ private struct BlockedPaneCard: View {
           Text(context)
             .font(.caption)
             .foregroundStyle(.secondary)
+            // One line under the buttons; see `answers`.
+            .lineLimit(answers == nil ? 2 : 1)
         }
         // A date style, not a formatted string: the system refreshes a style without waking the
         // widget, so it keeps counting after the card is archived. A format style freezes.
-        Text("Last confirmed \(state.lastConfirmedAt, style: .relative) ago")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        //
+        // Not drawn above the buttons. Both presentations stop at 160 pt, and the expanded
+        // island clipped the buttons by 6 pt with this line in. A card with buttons is fresh by
+        // construction (`BlockedPaneActivityRoute.answers` gives none to a stale card), and the
+        // app reads the prompt again before it sends.
+        if answers == nil {
+          Text("Last confirmed \(state.lastConfirmedAt, style: .relative) ago")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       }
       .lineLimit(2)
       .frame(maxWidth: .infinity, alignment: .leading)
