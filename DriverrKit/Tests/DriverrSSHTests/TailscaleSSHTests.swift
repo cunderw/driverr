@@ -92,19 +92,36 @@ struct TailscaleSSHTests {
   /// prompt does), and the connect must finish once the server accepts. A stalled server
   /// that sent no banner must still fail on the deadline
   /// (`ConnectionCoordinatorTests.handshakeDeadlineEndsAStalledConnect`).
-  @Test("a check-mode hold that outlasts the handshake deadline still connects")
+  @Test(
+    "a check-mode hold that outlasts the handshake deadline still connects",
+    .timeLimit(.minutes(1)))
   func checkModeHoldOutlastsTheDeadline() async throws {
-    try await withServer(.check(banner: Self.checkBanner, hold: .milliseconds(1500))) {
-      server, host in
+    // Long enough that a stalled hosted runner finishes the TCP connect and key exchange
+    // inside it (#213). The hold is signal-driven, so the deadline is not a race.
+    let deadline = Duration.seconds(3)
+    try await withServer(.checkUntilEnded(banner: Self.checkBanner)) { server, host in
       let coordinator = ConnectionCoordinator(
         transport: NIOSSHTransport(),
-        handshakeDeadline: .milliseconds(500)
+        handshakeDeadline: deadline
       )
-      try? await coordinator.connect(
-        to: host,
-        validator: TrustingValidator(),
-        credential: .password("ignored-by-tailscale")
-      )
+      let (signIns, signedIn) = AsyncStream.makeStream(of: URL.self)
+      let attempt = Task {
+        // Finished on every path, so a connect that fails before the banner ends the wait.
+        defer { signedIn.finish() }
+        try await coordinator.connect(
+          to: host,
+          validator: TrustingValidator(),
+          credential: .password("ignored-by-tailscale"),
+          onSignIn: { url in signedIn.yield(url) }
+        )
+      }
+      var received = signIns.makeAsyncIterator()
+      #expect(await received.next() != nil, "the connect ended before the sign-in banner")
+      // A lower bound: the deadline started before the banner, so sleeping a whole deadline
+      // after it passes the deadline however slow the machine is.
+      try await Task.sleep(for: deadline + .milliseconds(500))
+      await server.endCheck(accepting: true)
+      _ = await attempt.result
       let phase = await coordinator.phase
       await coordinator.disconnect()
       #expect(
@@ -119,13 +136,17 @@ extension TailscaleSSHTests {
   /// The guard on the fix above. Ordinary sshd hosts send pre-auth banners too (an /etc/issue
   /// notice), so a banner alone must not stop the deadline; only a sign-in URL may. Passes
   /// today and must still pass after #171.
-  @Test("a held request after a banner with no URL still fails on the deadline")
+  @Test(
+    "a held request after a banner with no URL still fails on the deadline",
+    .timeLimit(.minutes(1)))
   func bannerWithoutURLKeepsTheDeadline() async throws {
     let notice = "Authorized use only. Activity is logged.\n"
-    try await withServer(.check(banner: notice, hold: .milliseconds(1500))) { _, host in
+    // The same deadline as `checkModeHoldOutlastsTheDeadline`. The server holds until
+    // `stop()`, so the deadline is the only thing that ends the connect.
+    try await withServer(.checkUntilEnded(banner: notice)) { server, host in
       let coordinator = ConnectionCoordinator(
         transport: NIOSSHTransport(),
-        handshakeDeadline: .milliseconds(500)
+        handshakeDeadline: .seconds(3)
       )
       try? await coordinator.connect(
         to: host,
@@ -134,6 +155,9 @@ extension TailscaleSSHTests {
       )
       let phase = await coordinator.phase
       await coordinator.disconnect()
+      // The request reached the server, which sends its banner next. A failure before that
+      // would not test the banner at all.
+      #expect(server.offers.seen == ["password"])
       guard case .failed(.connectionFailed) = phase else {
         Issue.record("a banner with no URL stopped the handshake deadline: \(phase)")
         return

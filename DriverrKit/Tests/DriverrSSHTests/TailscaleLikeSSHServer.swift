@@ -25,8 +25,8 @@ final class TailscaleLikeSSHServer: @unchecked Sendable {
     case accept
     /// Check mode: the banner, then a hold, then success.
     case check(banner: String, hold: TimeAmount)
-    /// Check mode with a hold the test ends: the banner, then a hold until `endCheck()` or
-    /// `stop()`. A long `.check` hold leaves its promise unfulfilled at `stop()`, and NIO
+    /// Check mode with a hold the test ends: the banner, then a hold until `endCheck(accepting:)`
+    /// or `stop()`. A long `.check` hold leaves its promise unfulfilled at `stop()`, and NIO
     /// traps on that.
     case checkUntilEnded(banner: String)
     /// The tailnet policy denies the user: the banner, then the connection closes.
@@ -120,12 +120,19 @@ final class TailscaleLikeSSHServer: @unchecked Sendable {
     }.always { _ in held.promise.fail(Denied()) }.get()
   }
 
-  /// Ends the request a `.checkUntilEnded` policy holds, with no success. Call it after the
-  /// client has gone. Does nothing when no request is held.
-  func endCheck() async {
+  /// Ends the request a `.checkUntilEnded` policy holds. With `accepting`, the request
+  /// succeeds, as when the user has signed in on the web. Without it, the request fails with
+  /// no success: call it after the client has gone. Does nothing when no request is held.
+  func endCheck(accepting: Bool = false) async {
     guard let promise = heldCheck.take() else { return }
     // On the promise's loop, which `stop()` has not shut down yet.
-    try? await promise.futureResult.eventLoop.submit { promise.fail(Denied()) }.get()
+    try? await promise.futureResult.eventLoop.submit {
+      if accepting {
+        promise.succeed(.success)
+      } else {
+        promise.fail(Denied())
+      }
+    }.get()
   }
 
   /// Awaited, never blocking. See `EmbeddedSSHServer.stop()`.
