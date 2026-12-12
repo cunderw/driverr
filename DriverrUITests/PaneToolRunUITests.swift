@@ -428,4 +428,46 @@ final class PaneToolRunUITests: XCTestCase {
     element(app, "file.viewer.done").tap()
     requireGone(app, "file.viewer.done", "Done must close the viewer")
   }
+
+  /// A path in an agent's message opens its file at its line, and a path to a file that is not
+  /// there opens the viewer on "File Not Found".
+  ///
+  /// The wiring only: which spans are paths, the URL and the line cut are `FileLinkTests` and
+  /// `FileExcerptTests`, and where the line rests is `FileViewerLayoutTests`. A UI test, because
+  /// only a real tap shows that a link run inside a chat cell reaches the turn's `openURL`, and
+  /// that the root's sheet then comes up. The link is found by its words: SwiftUI publishes it
+  /// as a `Link` under the turn's one combined element.
+  func testAPathInAMessageOpensItsFileAtTheLine() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = connectedHostApp([
+      "-uiTestingEditTranscript", "-uiTestingSlowTranscript", "-uiTestingSlowFileRead",
+    ])
+    require(app, "session.workspace", "Expected the session tree")
+    let chat = openChat(app)
+
+    let path = pathLink(app, "src/pool.rs:70")
+    XCTAssertTrue(
+      path.waitForExistence(timeout: 10),
+      "Expected the message's path to be a link.\nTree was:\n\(app.debugDescription)")
+    scrollBackTo(path, in: chat)
+    path.tap()
+    let done = require(app, "file.viewer.done", "A tap on a path in a message must open the file viewer")
+    let line = require(app, "file.viewer.line.70", "Expected pool.rs to open at line 70")
+    XCTAssertTrue(line.isHittable, "The viewer must scroll to the line.\nTree was:\n\(app.debugDescription)")
+    XCTAssertNotEqual(line.value as? String, "edited", "A linked line is not an edit")
+    done.tap()
+    requireGone(app, "file.viewer.done", "Done must close the viewer")
+
+    let missing = pathLink(app, "docs/gone.md")
+    scrollBackTo(missing, in: chat)
+    missing.tap()
+    require(app, "file.viewer.error", "A path to a file that is not there must say so")
+    element(app, "file.viewer.done").tap()
+    requireGone(app, "file.viewer.done", "Done must close the viewer")
+  }
+
+  /// A path link in the chat, by its words.
+  private func pathLink(_ app: XCUIApplication, _ words: String) -> XCUIElement {
+    app.links.matching(NSPredicate(format: "label == %@", words)).firstMatch
+  }
 }

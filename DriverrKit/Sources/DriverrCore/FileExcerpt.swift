@@ -204,6 +204,13 @@ public struct FileExcerpt: Hashable, Sendable {
     return locate(FileEdit.fileLines(first.new)) ?? locate(FileEdit.fileLines(first.old))
   }
 
+  /// The lines a link asked for, cut to the lines that were read, or `nil` when the first of
+  /// them is past the end of what was read.
+  public func focus(forLines wanted: ClosedRange<Int>) -> ClosedRange<Int>? {
+    guard wanted.lowerBound <= lines.count else { return nil }
+    return max(1, wanted.lowerBound)...min(wanted.upperBound, lines.count)
+  }
+
   private func locate(_ needle: [String]) -> ClosedRange<Int>? {
     // An empty text (a deletion's `new`) matches anywhere, which says nothing.
     guard !needle.isEmpty, needle.contains(where: { !$0.isEmpty }), needle.count <= lines.count
@@ -293,10 +300,19 @@ public enum FileViewerCopy {
   /// The notice's spoken words for a line the edit wrote, after the line's own text.
   public static let editedLine = "edited"
 
-  /// The notice over the lines, or `nil` for none: the cut, and an edit that was asked for
-  /// and not found. A `Write` has no place to find, so it adds nothing.
-  public static func notice(for excerpt: FileExcerpt, edit: FileEdit?) -> String? {
+  /// The notice over the lines, or `nil` for none: the cut, an edit that was asked for and
+  /// not found, and a link's line past what was read. A `Write` has no place to find, so it
+  /// adds nothing. An edit wins over lines.
+  public static func notice(
+    for excerpt: FileExcerpt, edit: FileEdit?, lines: ClosedRange<Int>? = nil
+  ) -> String? {
     guard !excerpt.isBinary else { return nil }
+    if edit == nil, let lines, excerpt.focus(forLines: lines) == nil {
+      let line = lines.lowerBound
+      return excerpt.isTruncated
+        ? truncated(size: excerpt.size) + " Line \(line) is past the part shown."
+        : "Line \(line) is past the end of the file."
+    }
     let notFound: Bool
     if let edit, case .replacements = edit.change {
       notFound = excerpt.editedLines(for: edit) == nil
@@ -309,6 +325,24 @@ public enum FileViewerCopy {
     case (false, true): return editNotFound
     case (false, false): return nil
     }
+  }
+
+  /// The spoken action on a turn for one file its words link to: `Open pool.rs, line 70`.
+  /// The file is named by its path when another of `links` is a different file with the same
+  /// name: `Open src/pool.rs` and `Open lib/pool.rs`.
+  public static func openLink(_ link: FileLink, among links: [FileLink] = []) -> String {
+    let path = link.normalizedPath
+    let shortName = fileName(path)
+    let collides = links.contains { $0.normalizedPath != path && fileName($0.normalizedPath) == shortName }
+    let name = collides ? path : shortName
+    guard let lines = link.lines else { return "Open \(name)" }
+    return lines.count == 1
+      ? "Open \(name), line \(lines.lowerBound)"
+      : "Open \(name), lines \(lines.lowerBound) to \(lines.upperBound)"
+  }
+
+  private static func fileName(_ path: String) -> String {
+    path.split(separator: "/").last.map(String.init) ?? path
   }
 
   /// A line's spoken label: its number and its text.

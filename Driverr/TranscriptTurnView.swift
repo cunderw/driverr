@@ -56,9 +56,9 @@ struct TranscriptTurnView: View {
   /// The pane's working directory, which an edit card's path is shown relative to, and a
   /// relative path is opened against.
   var paneDirectory: String? = nil
-  /// Opens a file in the file viewer: the path, already resolved, and the edit to find in it.
-  /// `nil` where there is no viewer, and no card or row is then tappable.
-  var onOpenFile: ((String, FileEdit?) -> Void)? = nil
+  /// Opens a file in the file viewer: the path, already resolved, and the edit or the lines
+  /// to find in it. `nil` where there is no viewer, and no card, row or path link then opens.
+  var onOpenFile: ((String, FileEdit?, ClosedRange<Int>?) -> Void)? = nil
   /// The search query to draw in bold in this turn's words, for the turn a search result
   /// opened at, or `nil`.
   var emphasis: TranscriptSearchQuery? = nil
@@ -96,6 +96,29 @@ struct TranscriptTurnView: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .contain)
+    // A path in the turn's words is a `FileLink`; any other link goes to the system. Set
+    // unconditionally and decided per tap, so the row's identity does not depend on it.
+    .environment(\.openURL, OpenURLAction(handler: openLink))
+  }
+
+  /// Opens a path link in the file viewer.
+  ///
+  /// A link that does not resolve is dropped, not handed on: a relative path with no pane
+  /// directory (`FileReference`). It still draws as a link, because the render is shared by
+  /// every pane and knows no directory; herdr, herdr-core and tmux all report one, so it is rare.
+  private func openLink(_ url: URL) -> OpenURLAction.Result {
+    guard let link = FileLink(url: url) else { return .systemAction }
+    guard let open = linkOpener(link) else { return .discarded }
+    open()
+    return .handled
+  }
+
+  /// What opens a path link's file at its lines, or `nil`. See `opener(_:_:)`.
+  private func linkOpener(_ link: FileLink) -> (() -> Void)? {
+    guard let onOpenFile,
+      let resolved = FileReference.resolve(path: link.path, paneDirectory: paneDirectory)
+    else { return nil }
+    return { onOpenFile(resolved, nil, link.lines) }
   }
 
   private var separator: some View {
@@ -195,7 +218,8 @@ struct TranscriptTurnView: View {
             .fill(Color(.separator))
             .frame(width: 2)
             .accessibilityHidden(true)
-          AgentEventBody(text: event.body, contentWidth: estimatedContentWidth)
+          AgentEventBody(
+            text: event.body, contentWidth: estimatedContentWidth, openLink: linkOpener)
         }
         .padding(.leading, 16)
       }
@@ -391,7 +415,8 @@ struct TranscriptTurnView: View {
       emphasis: emphasis,
       // A patch in the message opens its file at the first hunk.
       openDiff: onOpenFile == nil
-        ? nil : { diff in opener(diff.filePath, FileEdit(firstHunkOf: diff)) }
+        ? nil : { diff in opener(diff.filePath, FileEdit(firstHunkOf: diff)) },
+      openLink: linkOpener
     )
   }
 
@@ -595,7 +620,7 @@ struct TranscriptTurnView: View {
     guard let onOpenFile, let path,
       let resolved = FileReference.resolve(path: path, paneDirectory: paneDirectory)
     else { return nil }
-    return { onOpenFile(resolved, edit) }
+    return { onOpenFile(resolved, edit, nil) }
   }
 
   private func openState(_ isOpen: Bool) -> String {
@@ -613,8 +638,12 @@ struct TranscriptTurnView: View {
 /// `nil`, and a `task` on a view that renders nothing never runs, so the body never arrives.
 /// A zero-height `Color.clear` is a real leaf.
 private struct AgentEventBody: View {
+  @Environment(\.themeAccent) private var themeAccent
+
   let text: String
   let contentWidth: CGFloat
+  /// See `MeasuredTurnBody.openLink`.
+  let openLink: (FileLink) -> (() -> Void)?
 
   @State private var render: TranscriptTurnRender?
 
@@ -622,8 +651,11 @@ private struct AgentEventBody: View {
     VStack(alignment: .leading, spacing: 0) {
       if let render {
         TranscriptMarkdownView(render: render, allowances: nil, contentWidth: contentWidth)
+          // See `MeasuredTurnBody`.
+          .tint(themeAccent)
           // One element, as for a turn's own text.
           .accessibilityElement(children: .combine)
+          .modifier(FileLinkActions(links: render.fileLinks, open: openLink))
           .accessibilityIdentifier("pane.chat.turn.agentEvent.body")
           .textSelection(.enabled)
       } else {
@@ -642,11 +674,11 @@ private struct AgentEventBody: View {
 /// **Do not measure with two `Text`s, a `GeometryReader` and a `PreferenceKey`.** Two layout
 /// passes feeding state back into their own layout hung the app with several such turns on
 /// screen. `onGeometryChange` reports only the width, which nothing here feeds back into,
-/// and each block is then measured with one synchronous `NSString.boundingRect`.
+/// and each block is then measured with one synchronous `boundingRect`.
 ///
 /// The budget is shared across blocks by `TranscriptMarkdown.allowances(forLineCounts:budget:)`,
-/// tested in `DriverrCore`. Prose is measured in the body font, which can only err slightly
-/// conservative. Code and diffs never wrap, so their line count is exact.
+/// tested in `DriverrCore`. Prose and headings are measured in the faces they draw in, run by
+/// run (`TurnLineMeasure`). Code and diffs never wrap, so their line count is exact.
 ///
 /// Before the first layout the estimate is the source line count, which can only
 /// under-count. The turn is bounded from its first frame and can only grow toward the
@@ -670,16 +702,21 @@ private struct MeasuredTurnBody: View {
   let emphasis: TranscriptSearchQuery?
   /// See `TranscriptMarkdownView.openDiff`.
   let openDiff: ((TranscriptDiff) -> (() -> Void)?)?
+  /// What opens a path link's file, or `nil` when it cannot open. A tap reaches the row's
+  /// `openURL`; this only feeds the spoken actions.
+  let openLink: (FileLink) -> (() -> Void)?
 
   @State private var width: CGFloat
 
   init(
     render: TranscriptTurnRender, isBounded: Bool, lineLimit: Int, isExpanded: Bool,
     identifier: String, initialWidth: CGFloat, onToggleExpand: @escaping () -> Void,
-    emphasis: TranscriptSearchQuery? = nil, openDiff: ((TranscriptDiff) -> (() -> Void)?)? = nil
+    emphasis: TranscriptSearchQuery? = nil, openDiff: ((TranscriptDiff) -> (() -> Void)?)? = nil,
+    openLink: @escaping (FileLink) -> (() -> Void)? = { _ in nil }
   ) {
     self.emphasis = emphasis
     self.openDiff = openDiff
+    self.openLink = openLink
     self.render = render
     self.isBounded = isBounded
     self.lineLimit = lineLimit
@@ -703,11 +740,15 @@ private struct MeasuredTurnBody: View {
       TranscriptMarkdownView(
         render: render, allowances: allowances, contentWidth: width, openDiff: openDiff,
         emphasis: emphasis)
+        // A path link draws in the accent. A `UIHostingConfiguration` cell does not inherit
+        // the root's tint, and a tint on the cell would reach every control in it.
+        .tint(themeAccent)
         // **One element for the whole turn.** UI tests count turns, read labels and measure
         // `frame.maxY` by this identifier, and need exactly one element spanning the body.
         // It is also one thing somebody said, for a screen reader.
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)
+        .modifier(FileLinkActions(links: render.fileLinks, open: openLink))
         // Width only; see this type's note.
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .textSelection(.enabled)
@@ -735,9 +776,9 @@ private struct MeasuredTurnBody: View {
       // Both measure the resolved text from `render`, not the source, whose markup
       // characters would over-count lines and cut the turn early.
       case .paragraph(let raw):
-        wrappedLines(of: render.plain(raw))
-      case .heading(let title, _):
-        wrappedLines(of: render.plain(title))
+        wrappedLines(of: render.inline(raw))
+      case .heading(let title, let level):
+        wrappedLines(of: render.inline(title), font: TurnLineMeasure.headingFont(level: level))
       case .list(let items, _):
         // One line per item, not measured: the marker column makes items narrower than the
         // turn, and measuring at the turn's width would be wrong.
@@ -753,16 +794,74 @@ private struct MeasuredTurnBody: View {
 
   /// The rendered line count of `text` at the measured width, or its source line count
   /// before the first layout has reported one.
-  private func wrappedLines(of text: String) -> Int {
-    let sourceLines = text.split(separator: "\n", omittingEmptySubsequences: false).count
-    guard width > 0 else { return max(1, sourceLines) }
-    let font = UIFont.preferredFont(forTextStyle: .body)
-    let measured = (text as NSString).boundingRect(
+  private func wrappedLines(
+    of text: AttributedString, font: UIFont = .preferredFont(forTextStyle: .body)
+  ) -> Int {
+    guard width > 0 else {
+      return max(1, text.characters.split(separator: "\n", omittingEmptySubsequences: false).count)
+    }
+    return TurnLineMeasure.lines(of: text, width: width, font: font)
+  }
+}
+
+/// How many lines a turn's inline text wraps to at a width, in the body font or a heading's.
+///
+/// **Each run in the face it draws in.** Inline code draws monospaced and bold draws bold,
+/// both wider than the body face. Measured as plain body text, a paragraph with a long path
+/// in it counted a line short, and its allowance then cut it with "…" and no Show all.
+enum TurnLineMeasure {
+  /// `text`'s line count at `width`, its runs in `font` (the body font by default) or its
+  /// code or bold variant, over `font`'s own line height.
+  static func lines(
+    of text: AttributedString, width: CGFloat, font: UIFont = .preferredFont(forTextStyle: .body)
+  ) -> Int {
+    let measured = NSMutableAttributedString()
+    for run in text.runs {
+      measured.append(
+        NSAttributedString(
+          string: String(text[run.range].characters),
+          attributes: [.font: face(for: run.inlinePresentationIntent, base: font)]))
+    }
+    let height = measured.boundingRect(
       with: CGSize(width: width, height: .greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading],
-      attributes: [.font: font],
       context: nil
-    )
-    return max(1, Int((measured.height / font.lineHeight).rounded()))
+    ).height
+    return max(1, Int((height / font.lineHeight).rounded()))
+  }
+
+  private static func face(for intent: InlinePresentationIntent?, base: UIFont) -> UIFont {
+    let intent = intent ?? []
+    let isBold = intent.contains(.stronglyEmphasized)
+    if intent.contains(.code) {
+      return .monospacedSystemFont(ofSize: base.pointSize, weight: isBold ? .bold : .regular)
+    }
+    guard isBold, let bold = base.fontDescriptor.withSymbolicTraits(.traitBold) else { return base }
+    return UIFont(descriptor: bold, size: 0)
+  }
+
+  /// The face a heading draws in, as `TranscriptMarkdownView.headingFont(level:)` draws it.
+  static func headingFont(level: Int) -> UIFont {
+    switch level {
+    case 1: .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .title3).pointSize, weight: .bold)
+    case 2: .preferredFont(forTextStyle: .headline)
+    default: .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .semibold)
+    }
+  }
+}
+
+/// One spoken action per file a turn's words link to, `Open pool.rs, line 70`, on the turn's
+/// one combined element. A screen reader then opens a path without finding the link run.
+/// A link that cannot open gets no action.
+private struct FileLinkActions: ViewModifier {
+  let links: [FileLink]
+  let open: (FileLink) -> (() -> Void)?
+
+  func body(content: Content) -> some View {
+    content.accessibilityActions {
+      ForEach(links.filter { open($0) != nil }, id: \.self) { link in
+        Button(FileViewerCopy.openLink(link, among: links)) { open(link)?() }
+      }
+    }
   }
 }

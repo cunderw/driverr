@@ -15,6 +15,8 @@ struct FileViewRequest: Identifiable, Equatable {
   let shownPath: String
   /// The edit whose lines the viewer scrolls to and marks, or `nil` to open at the top.
   let edit: FileEdit?
+  /// The lines a link in a message named, scrolled to and marked when there is no edit.
+  var lines: ClosedRange<Int>? = nil
 }
 
 /// The file viewer's read: loading, then the excerpt or the reason there is none.
@@ -42,16 +44,22 @@ final class FileViewerModel {
     self.runner = runner
   }
 
-  /// The lines the edit wrote, numbered from 1, or `nil`.
+  /// The lines to scroll to and mark, numbered from 1, or `nil`: the lines the edit wrote,
+  /// or with no edit the lines a link named, cut to the file.
   var focus: ClosedRange<Int>? {
-    guard case .loaded(let excerpt) = state, let edit = request.edit else { return nil }
-    return excerpt.editedLines(for: edit)
+    guard case .loaded(let excerpt) = state else { return nil }
+    if let edit = request.edit { return excerpt.editedLines(for: edit) }
+    return request.lines.flatMap(excerpt.focus(forLines:))
   }
 
-  /// The notice over the lines, or `nil`. See `FileViewerCopy.notice(for:edit:)`.
+  /// Whether the focus is a link's lines rather than an edit's, which the marked rows do not
+  /// speak as edited.
+  var isLineTarget: Bool { request.edit == nil && request.lines != nil }
+
+  /// The notice over the lines, or `nil`. See `FileViewerCopy.notice(for:edit:lines:)`.
   var notice: String? {
     guard case .loaded(let excerpt) = state else { return nil }
-    return FileViewerCopy.notice(for: excerpt, edit: request.edit)
+    return FileViewerCopy.notice(for: excerpt, edit: request.edit, lines: request.lines)
   }
 
   /// Reads the file, once. A read the sheet cancelled by closing is not recorded.
@@ -76,8 +84,9 @@ final class FileViewerModel {
 
 /// A file on the pane's computer, read-only, with line numbers, in the terminal's face.
 ///
-/// Opened from an edit card, a diff in an agent's message, or a tool call row that names a
-/// file. It scrolls to the edit's lines and marks them with a faint accent band. A cut, a
+/// Opened from an edit card, a diff in an agent's message, a tool call row that names a file,
+/// or a path in a message. It scrolls to the edit's lines, or the path's, and marks them with
+/// a faint accent band. A cut, a
 /// binary file and a failure are said inline, never in an alert.
 struct FileViewerSheet: View {
   @State private var model: FileViewerModel
@@ -150,6 +159,7 @@ struct FileViewerSheet: View {
           FileLinesView(
             lines: excerpt.lines,
             focus: model.focus,
+            focusValue: model.isLineTarget ? "" : FileViewerCopy.editedLine,
             font: terminalFont,
             highlight: themeAccent.opacity(0.16)
           )
@@ -217,12 +227,16 @@ struct FileLinesView: View {
   let lines: [String]
   /// The lines to scroll to and mark, numbered from 1.
   let focus: ClosedRange<Int>?
+  /// What a marked row speaks after its label: `edited` for an edit, nothing for a link's
+  /// line, whose label already names it.
+  let focusValue: String
   let font: Font
   let highlight: Color
 
-  init(lines: [String], focus: ClosedRange<Int>?, font: Font, highlight: Color) {
+  init(lines: [String], focus: ClosedRange<Int>?, focusValue: String, font: Font, highlight: Color) {
     self.lines = lines.map(FileExcerpt.expandingTabs)
     self.focus = focus
+    self.focusValue = focusValue
     self.font = font
     self.highlight = highlight
   }
@@ -286,7 +300,7 @@ struct FileLinesView: View {
       .background(isFocused ? highlight : Color.clear)
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(FileViewerCopy.lineLabel(number, text))
-      .accessibilityValue(isFocused ? FileViewerCopy.editedLine : "")
+      .accessibilityValue(isFocused ? focusValue : "")
       .accessibilityIdentifier("file.viewer.line.\(number)")
   }
 

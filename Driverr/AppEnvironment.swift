@@ -2228,7 +2228,8 @@ struct AppEnvironment {
       ),
       .init(
         speaker: .assistant,
-        text: "The pool is async and the README is written. One more change, to the docs index.",
+        text: "`src/pool.rs:70` is async now, `acquire()` included, and the README is written. "
+          + "`docs/gone.md` is next, then one more change, to the docs index.",
         secondsAgo: 120),
       .init(
         speaker: .tools([

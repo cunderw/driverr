@@ -266,10 +266,53 @@ extension TranscriptMarkdown {
   )
 
   /// Bold, italic, inline code and links, parsed by Foundation, falling back to the raw text.
+  /// A code span shaped like a path, and a markdown link to a path on the host, link to the
+  /// file viewer (`FileLink`). The links change no characters.
   ///
   /// Here rather than in the view so `TranscriptTurnRender` can parse once per string when
   /// the page settles, off the main actor's redraw path.
   public static func inline(_ raw: String) -> AttributedString {
-    (try? AttributedString(markdown: raw, options: inlineOptions)) ?? AttributedString(raw)
+    guard var parsed = try? AttributedString(markdown: raw, options: inlineOptions) else {
+      return AttributedString(raw)
+    }
+    linkingFiles(in: &parsed)
+    return parsed
+  }
+
+  /// Sets a `FileLink` URL on each code run shaped like a path and on each link whose target
+  /// is a path on the host. A code run inside a link keeps that link.
+  ///
+  /// The runs are read first and written after, by scalar offset, so no index is used across
+  /// a change to the string.
+  private static func linkingFiles(in text: inout AttributedString) {
+    var found: [(lower: Int, upper: Int, url: URL)] = []
+    let scalars = text.unicodeScalars
+    for (intent, link, range) in text.runs[\.inlinePresentationIntent, \.link] {
+      let url: URL?
+      if let link {
+        url = FileLink.fromMarkdownTarget(link)?.url
+      } else if let intent, intent.contains(.code) {
+        url = FileLink.detect(inCode: String(text[range].characters))?.url
+      } else {
+        url = nil
+      }
+      guard let url else { continue }
+      found.append(
+        (
+          scalars.distance(from: scalars.startIndex, to: range.lowerBound),
+          scalars.distance(from: scalars.startIndex, to: range.upperBound), url
+        ))
+    }
+    for run in found {
+      text[text.scalarRange(run.lower, run.upper)].link = run.url
+    }
+  }
+}
+
+extension AttributedString {
+  /// The range from one scalar offset to another, made fresh from this string.
+  func scalarRange(_ lower: Int, _ upper: Int) -> Range<AttributedString.Index> {
+    let start = unicodeScalars.index(unicodeScalars.startIndex, offsetBy: lower)
+    return start..<unicodeScalars.index(start, offsetBy: upper - lower)
   }
 }

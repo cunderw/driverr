@@ -277,4 +277,26 @@ struct TranscriptSearchTests {
     #expect(bold == ["The guard", "the Guard"])
     #expect(query.emphasized(AttributedString("nothing here")) == AttributedString("nothing here"))
   }
+
+  @Test("a match inside a code span keeps its code face and its link, and adds bold")
+  func emphasisKeepsCodeAndLink() throws {
+    let query = try #require(TranscriptSearchQuery("pool"))
+    let text = TranscriptMarkdown.inline("Open `src/pool.rs:70` and *the pool*.")
+    let out = query.emphasized(text)
+    #expect(String(out.characters) == String(text.characters))
+    let matched = out.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+    #expect(matched.map { String(out[$0.range].characters) } == ["pool", "pool"])
+    // The match in the path: still code, still linked.
+    let inPath = try #require(matched.first)
+    #expect(inPath.inlinePresentationIntent?.contains(.code) == true)
+    #expect(inPath.link != nil)
+    // The match in the italic words keeps its italic.
+    #expect(matched.last?.inlinePresentationIntent?.contains(.emphasized) == true)
+    // The link still spans the whole path, matched part and all.
+    let linked = out.runs.filter { $0.link != nil }.map { String(out[$0.range].characters) }.joined()
+    #expect(linked == "src/pool.rs:70")
+    // The rest of the path is code and not bold.
+    let rest = try #require(out.runs.first { String(out[$0.range].characters) == "src/" })
+    #expect(rest.inlinePresentationIntent == .code)
+  }
 }

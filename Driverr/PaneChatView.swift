@@ -827,7 +827,7 @@ struct PaneChatView: View {
   ///
   /// Keyboard down first, as the image viewer does, so the composer does not hold it under
   /// the sheet.
-  private func openFile(_ path: String, edit: FileEdit?) {
+  private func openFile(_ path: String, edit: FileEdit?, lines: ClosedRange<Int>?) {
     UIApplication.shared.sendAction(
       #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     presenter.request?.scene.showFile(
@@ -835,7 +835,8 @@ struct PaneChatView: View {
         paneID: model.pane.id,
         path: path,
         shownPath: FileEdit.displayPath(path, paneDirectory: model.pane.directory),
-        edit: edit))
+        edit: edit,
+        lines: lines))
   }
 
   /// One turn, with everything `TranscriptTurnView` needs to draw it.
@@ -880,7 +881,7 @@ struct PaneChatView: View {
         toggleExpand(FileEdit.expansionKey(turnID: turn.id, callIndex: index))
       },
       paneDirectory: model.pane.directory,
-      onOpenFile: { path, edit in openFile(path, edit: edit) },
+      onOpenFile: { path, edit, lines in openFile(path, edit: edit, lines: lines) },
       emphasis: shown.matchEmphasis.flatMap { $0.turnID == turn.id ? $0.query : nil }
     )
     // Whether `@AccessibilityFocusState` reaches across a `UIHostingConfiguration` cannot be
