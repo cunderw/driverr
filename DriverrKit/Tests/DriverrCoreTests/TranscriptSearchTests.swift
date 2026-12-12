@@ -283,7 +283,7 @@ struct TranscriptSearchTests {
     let query = try #require(TranscriptSearchQuery("pool"))
     let text = TranscriptMarkdown.inline("Open `src/pool.rs:70` and *the pool*.")
     let out = query.emphasized(text)
-    #expect(out.characters == text.characters)
+    #expect(String(out.characters) == String(text.characters))
     let matched = out.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
     #expect(matched.map { String(out[$0.range].characters) } == ["pool", "pool"])
     // The match in the path: still code, still linked.
