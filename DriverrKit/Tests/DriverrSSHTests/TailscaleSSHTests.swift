@@ -107,10 +107,13 @@ struct TailscaleSSHTests {
         handshakeDeadline: deadline
       )
       let (signIns, signedIn) = AsyncStream.makeStream(of: URL.self)
-      let start = ContinuousClock.now
+      // The connect's own start, read inside the task, so a task the scheduler delays cannot
+      // make the sleep below end before the deadline does.
+      let (starts, started) = AsyncStream.makeStream(of: ContinuousClock.Instant.self)
       let attempt = Task {
         // Finished on every path, so a connect that fails before the banner ends the wait.
         defer { signedIn.finish() }
+        started.yield(ContinuousClock.now)
         try await coordinator.connect(
           to: host,
           validator: TrustingValidator(),
@@ -120,7 +123,9 @@ struct TailscaleSSHTests {
       }
       var received = signIns.makeAsyncIterator()
       #expect(await received.next() != nil, "the connect ended before the sign-in banner")
-      // Until half a second past the deadline's end, counted from before the connect began,
+      var startReceived = starts.makeAsyncIterator()
+      let start = try #require(await startReceived.next())
+      // Until half a second past the deadline's end, counted from the moment the connect began,
       // so the deadline has passed by then. A slow machine only sleeps longer, and the
       // deadline is not counted from the banner, so a late banner adds no wait.
       try await Task.sleep(until: start + deadline + .milliseconds(500), clock: .continuous)
