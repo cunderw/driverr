@@ -15,11 +15,6 @@ struct DriverrWatchIntents: AppIntentsPackage {
   static var includedPackages: [any AppIntentsPackage.Type] { [DriverrCoreIntents.self] }
 }
 
-// SPIKE: compiled, never drawn.
-private struct SpikeAnswerButton: View {
-  var body: some View { Button(intent: AnswerPermissionPromptIntent()) { Text("Approve") } }
-}
-
 struct BlockedPaneActivityWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: BlockedPaneActivityAttributes.self) { context in
@@ -29,7 +24,10 @@ struct BlockedPaneActivityWidget: Widget {
       // pane or the host's tree and builds the URL, so `swift test` covers it.
       // `Driverr/ActivityURLRouter.swift` is the receiving end.
       let url = BlockedPaneActivityRoute.url(for: context.state)
-      BlockedPaneCard(state: context.state, isStale: isStale, showsGlyph: true, theme: theme)
+      BlockedPaneCard(
+        state: context.state, isStale: isStale, showsGlyph: true, theme: theme,
+        answers: answers(for: context.state, isStale: isStale)
+      )
         .padding()
         // The ground stays black. The theme's own surface would break the status hues: on the
         // worst light theme the system red reads 2.74:1 and the working yellow 1.17:1, and even
@@ -79,7 +77,8 @@ struct BlockedPaneActivityWidget: Widget {
           // corner radius and is clipped. `showsGlyph: false` because the leading region has
           // the glyph.
           BlockedPaneCard(
-            state: context.state, isStale: isStale, showsGlyph: false, theme: theme
+            state: context.state, isStale: isStale, showsGlyph: false, theme: theme,
+            answers: answers(for: context.state, isStale: isStale)
           )
           .padding(.horizontal, 6)
           .padding(.bottom, 6)
@@ -98,6 +97,15 @@ struct BlockedPaneActivityWidget: Widget {
       return island.widgetURL(url)
     }
   }
+}
+
+/// The card's Approve and Deny, or `nil` for no buttons. The rule is
+/// `BlockedPaneActivityRoute.answers(of:at:)`. `isStale` also covers the system's own stale
+/// mark, which the rule cannot see.
+private func answers(
+  for state: BlockedPaneActivityAttributes.ContentState, isStale: Bool
+) -> [PermissionPromptAnswerRequest]? {
+  isStale ? nil : BlockedPaneActivityRoute.answers(of: state, at: .now)
 }
 
 /// The theme the app last published into the shared App Group, or `nil`.
@@ -200,11 +208,23 @@ private struct BlockedPaneCard: View {
   /// What the app published across the App Group, or `nil` for the fixed colours.
   let theme: WidgetThemeSnapshot?
 
+  /// Approve and Deny for the pane's permission prompt, or `nil` for none.
+  let answers: [PermissionPromptAnswerRequest]?
+
   /// The dark half in both system appearances. The card and the island are drawn on their own
   /// black grounds, never on the system's light surface.
   private var half: WidgetThemeSnapshot.Half? { theme?.dark }
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      text
+      if let answers {
+        AnswerButtons(answers: answers, theme: half)
+      }
+    }
+  }
+
+  private var text: some View {
     HStack(alignment: .top, spacing: 8) {
       if showsGlyph {
         BlockedPaneGlyph(state: state, isStale: isStale)
@@ -265,5 +285,42 @@ private struct BlockedPaneCard: View {
       text.foregroundStyle(
         !isStale && state.needsYou ? AnyShapeStyle(Color.red) : AnyShapeStyle(.foreground))
     }
+  }
+}
+
+/// The card's Approve and Deny.
+///
+/// Each runs `AnswerPermissionPromptIntent`, which opens Driverr on the pane and answers it
+/// there, once fresh reads show the same prompt still waits. Deny on the leading side and
+/// Approve on the trailing side, the order of an alert's Cancel and its action. Deny takes the
+/// destructive role. Approve takes the accent fill the calm headline uses, with its readable
+/// foreground, or the system's prominent style without a published theme.
+private struct AnswerButtons: View {
+  let answers: [PermissionPromptAnswerRequest]
+  let theme: WidgetThemeSnapshot.Half?
+
+  var body: some View {
+    HStack(spacing: 8) {
+      if let deny = answers.first(where: { $0.answer == .deny }) {
+        Button(role: .destructive, intent: AnswerPermissionPromptIntent(deny)) {
+          label(deny)
+        }
+        .buttonStyle(.bordered)
+      }
+      if let approve = answers.first(where: { $0.answer == .approve }) {
+        Button(intent: AnswerPermissionPromptIntent(approve)) {
+          label(approve)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(theme.map { Color($0.accent) })
+        .foregroundStyle(theme.map { Color($0.accentForeground) } ?? .white)
+      }
+    }
+  }
+
+  private func label(_ request: PermissionPromptAnswerRequest) -> some View {
+    Text(request.answer.title)
+      .font(.subheadline.weight(.semibold))
+      .frame(maxWidth: .infinity)
   }
 }

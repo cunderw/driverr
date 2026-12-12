@@ -155,6 +155,9 @@ final class BackgroundRefreshRunner {
     self.makeSession = makeSession
   }
 
+  /// How long a run waits for the lone blocked pane's prompt read, the notifier's own budget.
+  static let promptReadBudget: Duration = .seconds(5)
+
   /// Connects to the last selected host, takes one snapshot, posts whatever has newly
   /// blocked, and closes the connection.
   ///
@@ -213,9 +216,22 @@ final class BackgroundRefreshRunner {
       store: environment.announcedPanes
     )
     // The reads cost a little of the run's budget, bounded by the connection's set-up
-    // deadline, and only for a pane about to be announced.
-    notifier.promptCard = { pane in await session.permissionPromptCard(for: pane) }
+    // deadline, and only for a pane about to be announced. One read per pane, shared with
+    // the Live Activity below.
+    let promptCards = PromptCardProbe()
+    promptCards.read = { pane in await session.permissionPromptCard(for: pane) }
+    notifier.promptCard = { pane in await promptCards.card(for: pane) }
     await notifier.sessionChanged(to: tree, isAppActive: false)
+
+    // The card draws Approve and Deny only for a lone blocked pane, so only that pane is read,
+    // within the notifier's own budget. A read that does not land in time says nothing, and
+    // the card keeps the prompt it has for the same pane (`HostActivityObservation.promptCards`).
+    var observedCards: [String: PermissionPromptCard]?
+    if tree.blockedPanes.count == 1, let pane = tree.blockedPanes.first,
+      let landed = await promptCards.card(for: pane, within: Self.promptReadBudget)
+    {
+      observedCards = landed.map { [pane.id: $0] } ?? [:]
+    }
 
     // This process has no `SettingsModel`, so it reads both preference stores and pushes
     // them before the feed. With the switch off, the feed below ends the card instead of
@@ -248,7 +264,8 @@ final class BackgroundRefreshRunner {
           machineCoreIDs: tree.machineCoreIDs,
           blockedPaneLabels: HostActivityObservation.blockedPaneLabels(in: tree),
           // This pass read the tree it reports.
-          hasReadTree: true
+          hasReadTree: true,
+          promptCards: observedCards
         )
       ],
       scope: .oneHost(host.id),
