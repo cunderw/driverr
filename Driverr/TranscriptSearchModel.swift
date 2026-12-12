@@ -279,7 +279,8 @@ final class TranscriptSearchModel {
           TranscriptSearchHit(
             hostID: host.id, hostName: host.name, paneID: resolved.pane.id,
             paneTitle: resolved.pane.title,
-            location: location(of: resolved.pane, machine: group.machine), match: match))
+            location: location(of: resolved.pane, machine: group.machine),
+            filePath: resolved.file.path, match: match))
       }
     }
     return .hits(hits, skipped: missing)

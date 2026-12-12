@@ -125,6 +125,7 @@ struct TranscriptSearchTests {
   {
     TranscriptSearchHit(
       hostID: UUID(), hostName: host, paneID: "w1:p1", paneTitle: "pane", location: "~/dev",
+      filePath: "/x/s.jsonl",
       match: TranscriptSearchMatch(
         fileIndex: 0, recordID: id,
         timestamp: seconds.map { Date(timeIntervalSince1970: $0) }, speechRecordsAfter: 0,
@@ -162,5 +163,99 @@ struct TranscriptSearchTests {
       hostID: UUID(), hostName: "workbox", machine: "studio", reason: "gone")
     #expect(TranscriptSearchCopy.failed(host) == "Could not search workbox")
     #expect(TranscriptSearchCopy.failed(machine) == "Could not search studio on workbox")
+  }
+
+  // MARK: - Reaching a match
+
+  private static func turn(_ id: String, at seconds: TimeInterval? = nil) -> TranscriptTurn {
+    TranscriptTurn(
+      id: id, speech: .human("x"), at: seconds.map { Date(timeIntervalSince1970: $0) })
+  }
+
+  private static func page(
+    _ turns: [TranscriptTurn], reachesStart: Bool = false, stoppedShort: Bool = false
+  ) -> Transcript {
+    Transcript(
+      turns: turns,
+      window: TranscriptWindow(
+        bytesFetched: 100, bytesRead: 100, fileSizeInBytes: 10_000, records: turns.count,
+        reachesStartOfFile: reachesStart, stoppedShort: stoppedShort))
+  }
+
+  @Test("a record's first turn is found by its id or its first numbered turn, never a prefix")
+  func theMatchedTurnIsTheRecordsFirst() {
+    let turns = [Self.turn("u10"), Self.turn("u1#1"), Self.turn("u1#2"), Self.turn("u2")]
+    #expect(TranscriptReach.turn(matching: "u1", in: turns) == "u1#1")
+    #expect(TranscriptReach.turn(matching: "u2", in: turns) == "u2")
+    #expect(TranscriptReach.turn(matching: "u10", in: turns) == "u10")
+    #expect(TranscriptReach.turn(matching: "u", in: turns) == nil)
+    #expect(TranscriptReach.turn(matching: "u3", in: turns) == nil)
+  }
+
+  @Test("the first ask is the count plus two for Claude and twice it plus two for Codex")
+  func theFirstAskFollowsWhatTheCountCounts() {
+    #expect(TranscriptReach.firstAsk(speechRecordsAfter: 30, agent: .claude, holding: 6) == 32)
+    #expect(TranscriptReach.firstAsk(speechRecordsAfter: 30, agent: .codex, holding: 6) == 62)
+    // Never less than the page already holds, and never past the cap from a count.
+    #expect(TranscriptReach.firstAsk(speechRecordsAfter: 0, agent: .claude, holding: 20) == 20)
+    #expect(
+      TranscriptReach.firstAsk(speechRecordsAfter: 5_000, agent: .claude, holding: 6)
+        == TranscriptReach.turnCap)
+    #expect(TranscriptReach.firstAsk(speechRecordsAfter: 0, agent: .claude, holding: 500) == 500)
+  }
+
+  @Test("a page that holds the turn is found, whatever else is true of it")
+  func aHeldTurnIsFound() {
+    let held = Self.page([Self.turn("a"), Self.turn("b")], stoppedShort: true)
+    #expect(
+      TranscriptReach.step(
+        page: held, asked: TranscriptReach.turnCap, previousTurnCount: 2, recordID: "a",
+        recordedAt: nil) == .found("a"))
+  }
+
+  @Test("a page that misses the turn doubles, up to the cap")
+  func aMissWidens() {
+    let short = Self.page([Self.turn("y", at: 500), Self.turn("z", at: 600)])
+    #expect(
+      TranscriptReach.step(
+        page: short, asked: 20, previousTurnCount: nil, recordID: "a", recordedAt: Date(timeIntervalSince1970: 100))
+        == .widen(to: 40))
+    #expect(
+      TranscriptReach.step(
+        page: short, asked: 300, previousTurnCount: 1, recordID: "a", recordedAt: Date(timeIntervalSince1970: 100))
+        == .widen(to: TranscriptReach.turnCap))
+  }
+
+  @Test("the reach stops at the cap, at a page that stopped short and at a page that gained nothing")
+  func theReachStopsOutOfReach() {
+    let short = Self.page([Self.turn("y"), Self.turn("z")])
+    #expect(
+      TranscriptReach.step(
+        page: short, asked: TranscriptReach.turnCap, previousTurnCount: 1, recordID: "a",
+        recordedAt: nil) == .outOfReach)
+    #expect(
+      TranscriptReach.step(
+        page: Self.page([Self.turn("y"), Self.turn("z")], stoppedShort: true), asked: 20,
+        previousTurnCount: nil, recordID: "a", recordedAt: nil) == .outOfReach)
+    #expect(
+      TranscriptReach.step(
+        page: short, asked: 40, previousTurnCount: 2, recordID: "a", recordedAt: nil)
+        == .outOfReach)
+  }
+
+  /// A compacted summary or injected text is searched as a person's words and drawn as
+  /// nothing. Widening to the cap for it would spend pages and then say "further back", which
+  /// is false.
+  @Test("a page that covers the record and holds no turn of it stops as not a turn")
+  func aRecordWithNoTurnStops() {
+    #expect(
+      TranscriptReach.step(
+        page: Self.page([Self.turn("y")], reachesStart: true), asked: 20,
+        previousTurnCount: nil, recordID: "a", recordedAt: nil) == .notATurn)
+    // The oldest turn is older than the record, so the record is inside the page.
+    #expect(
+      TranscriptReach.step(
+        page: Self.page([Self.turn("y", at: 50), Self.turn("z", at: 600)]), asked: 20,
+        previousTurnCount: nil, recordID: "a", recordedAt: Date(timeIntervalSince1970: 100)) == .notATurn)
   }
 }

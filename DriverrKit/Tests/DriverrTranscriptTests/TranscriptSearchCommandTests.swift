@@ -232,6 +232,48 @@ struct TranscriptSearchCommandTests {
     #expect(first.timestamp == expected)
   }
 
+  /// The reveal's first ask (`TranscriptReach.firstAsk`) relies on every turn after a match
+  /// coming from at least one record the program counts. This pins that against the real
+  /// program and the real parser: thinking-only and `tool_use`-only records are counted and
+  /// make one turn or none, tool results are not counted, and one record with a text block and
+  /// a tool call makes two turns.
+  @Test("the reveal's first ask holds the matched turn, counted by the program and parsed")
+  func theFirstAskHoldsTheMatchedTurn() async throws {
+    let scratch = Scratch()
+    defer { scratch.remove() }
+    let textAndTool = Self.envelope(
+      type: "assistant", uuid: "a-5",
+      message: #"{"role":"assistant","content":[{"type":"text","text":"checking"},"#
+        + #"{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"ls"}}]}"#,
+      at: "2026-12-01T10:05:00.000Z")
+    let lines = [
+      Self.human("find the walrus here", uuid: "h-1"),
+      Self.thinking("where is it", uuid: "a-1"),
+      Self.toolUse(command: "grep", uuid: "a-2"),
+      Self.toolResult("nothing", uuid: "r-1"),
+      Self.toolUse(command: "rg", uuid: "a-3"),
+      Self.toolResult("nothing", uuid: "r-2"),
+      Self.assistant("done", uuid: "a-4"),
+      Self.human("next", uuid: "h-2"),
+      textAndTool,
+      Self.assistant("all set", uuid: "a-6"),
+    ]
+    let file = try scratch.file("a.jsonl", lines)
+    let match = try #require(try await Self.search("walrus", in: [file]).matches.first)
+    #expect(match.speechRecordsAfter == 7)
+
+    let turns = TranscriptParser.page(from: lines.joined(separator: "\n") + "\n").turns
+    let id = try #require(TranscriptReach.turn(matching: match.recordID, in: turns))
+    let index = try #require(turns.firstIndex { $0.id == id })
+    // The matched turn and every turn after it: the tail a page must hold.
+    let needed = turns.count - index
+    #expect(needed == 7, "the person, one run, done, next, checking, its run, all set")
+    #expect(
+      needed
+        <= TranscriptReach.firstAsk(
+          speechRecordsAfter: match.speechRecordsAfter, agent: .claude, holding: 0))
+  }
+
   @Test("a text block in a person's record is found")
   func aHumanTextBlockIsFound() async throws {
     let scratch = Scratch()
