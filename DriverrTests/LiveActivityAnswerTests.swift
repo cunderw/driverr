@@ -11,8 +11,9 @@ import Testing
 ///
 /// Which card draws the buttons is `BlockedPaneActivityAnswerTests`' in the kit. A real tap on
 /// the card needs a device.
+// Serialized: several tests swap the intent's process-wide handler.
 @MainActor
-@Suite("Live Activity answers")
+@Suite("Live Activity answers", .serialized)
 struct LiveActivityAnswerTests {
   private let hostID = UUID(uuidString: "00000000-0000-0000-0000-00000000D196")!
   private let card = PermissionPromptCard(paneWitness: "term-7", promptWitness: "toolu_01")
@@ -48,7 +49,7 @@ struct LiveActivityAnswerTests {
     AnswerPermissionPromptIntent.handler = { received.append($0) }
 
     _ = try await AnswerPermissionPromptIntent(request).perform()
-    var incomplete = AnswerPermissionPromptIntent(request)
+    let incomplete = AnswerPermissionPromptIntent(request)
     incomplete.promptWitness = nil
     _ = try await incomplete.perform()
 

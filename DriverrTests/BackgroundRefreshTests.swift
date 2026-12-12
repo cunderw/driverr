@@ -256,32 +256,44 @@ struct BackgroundRefreshTests {
   }
 
   /// A background run has about thirty seconds, and a handshake can take most of them. The
-  /// notifier's wait and the card's wait are on the same read, so they share one deadline.
-  @Test("a slow read costs a run one prompt budget, not one for the notification and one for the card")
-  func aSlowReadSpendsOneBudget() async throws {
-    let budget = Duration.seconds(2)
+  /// notifier's wait and the card's wait are on the same read, so the card waits only for
+  /// what is left of the deadline the run set before the notifier's wait.
+  ///
+  /// The clock steps instead of the test sleeping: in a hosted run the main actor is shared
+  /// with suites that lay views out, and a wall-clock bound measured them, not this. The pane
+  /// was announced already, so the notifier does not wait, and the clock says the whole budget
+  /// went by. A card wait with a budget of its own would sit out the hour and fail the limit.
+  @Test(
+    "the card's prompt wait ends at the deadline the run set before the notifier's",
+    .timeLimit(.minutes(1)))
+  func theCardWaitSharesTheRunsDeadline() async throws {
+    let budget = Duration.seconds(3600)
     let session = FakeSession(snapshot: tree([pane("w1:p1", status: .blocked)]))
     session.card = prompt
     session.holdsReads = true
     let driver = RecordingActivityDriver()
     var environment = environment(
       hosts: [workbox], center: FakeNotificationCenter(status: .authorized),
-      scheduler: CountingScheduler())
+      scheduler: CountingScheduler(),
+      announced: InMemoryAnnouncedPaneStore(seeded: [workbox.id: ["w1:p1"]]))
     environment.blockedPaneActivities = driver
+    let start = ContinuousClock.now
+    var reads = 0
     let runner = BackgroundRefreshRunner(
       environment: environment,
       storedSelection: { self.workbox.id.uuidString },
       makeSession: { _, _ in session },
-      promptReadBudget: budget
+      promptReadBudget: budget,
+      now: {
+        // The deadline is set from the first reading; every later one is past it.
+        defer { reads += 1 }
+        return reads == 0 ? start : start + budget
+      }
     )
 
-    let started = ContinuousClock.now
     await runner.run()
-    let spent = ContinuousClock.now - started
     session.releaseReads()
 
-    // One budget and change; two budgets would be 4 s.
-    #expect(spent < .milliseconds(3200), "the run spent \(spent) on a read that never landed")
     #expect(session.probed == ["w1:p1"])
     #expect(try #require(driver.passes.last?.observations.first).promptCards == nil)
   }

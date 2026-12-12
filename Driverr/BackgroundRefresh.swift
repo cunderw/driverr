@@ -137,6 +137,8 @@ final class BackgroundRefreshRunner {
 
   /// How long a run may spend on prompt reads, for every pane together.
   private let promptReadBudget: Duration
+  /// The clock the prompt reads' shared deadline is read from. A test steps it.
+  private let now: @MainActor () -> ContinuousClock.Instant
 
   /// - Parameters:
   ///   - storedSelection: the raw value `ContentView` wrote for the last selected host.
@@ -152,9 +154,11 @@ final class BackgroundRefreshRunner {
       BackgroundRefreshSession = { host, environment in
         ConnectionModel(host: host, environment: environment)
       },
-    promptReadBudget: Duration = .seconds(5)
+    promptReadBudget: Duration = .seconds(5),
+    now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
   ) {
     self.promptReadBudget = promptReadBudget
+    self.now = now
     self.environment = environment
     self.storedSelection = storedSelection
     self.makeSession = makeSession
@@ -221,7 +225,7 @@ final class BackgroundRefreshRunner {
     // The reads cost a little of the run's budget, bounded by the connection's set-up
     // deadline, and only for a pane about to be announced. One read per pane, shared with
     // the Live Activity below, and one deadline for both waits.
-    let readsEnd = ContinuousClock.now + promptReadBudget
+    let readsEnd = now() + promptReadBudget
     let promptCards = PromptCardProbe()
     promptCards.read = { pane in await session.permissionPromptCard(for: pane) }
     notifier.promptCard = { pane in await promptCards.card(for: pane) }
@@ -234,7 +238,7 @@ final class BackgroundRefreshRunner {
     var observedCards: [String: PermissionPromptCard]?
     if tree.blockedPanes.count == 1, let pane = tree.blockedPanes.first,
       let landed = await promptCards.card(
-        for: pane, within: max(.zero, readsEnd - ContinuousClock.now))
+        for: pane, within: max(.zero, readsEnd - now()))
     {
       observedCards = landed.map { [pane.id: $0] } ?? [:]
     }
