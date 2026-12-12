@@ -86,8 +86,9 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
   /// The SSH server answers a refused connection and a server that forbids forwarding
   /// (`AllowTcpForwarding no`) with the same channel-open failure, so the sentence names both.
   case portUnreachable(host: String, port: Int)
-  /// An Approve or Deny from a notification found, on a fresh read just before sending, that
-  /// the pane is no longer waiting on the prompt the card showed. Nothing was sent. See
+  /// An Approve or Deny from a notification could not confirm, on fresh reads just before
+  /// sending, that the pane still waits on the prompt the card showed: the prompt changed or
+  /// went, or a read failed. Nothing was sent. See
   /// `PermissionPromptCard.verdict(for:pane:transcript:screen:)`.
   case promptNoLongerWaiting
   case cancelled
@@ -153,7 +154,7 @@ public enum AppError: Error, Hashable, Sendable, LocalizedError {
     case let .portUnreachable(host, port):
       "Nothing on \(host) accepted a connection on port \(port), or the host does not allow port forwarding."
     case .promptNoLongerWaiting:
-      "The agent is no longer waiting on the prompt you answered, so nothing was sent. Check the chat before you answer again."
+      "Driverr could not confirm that the agent still waits on the prompt you answered, so nothing was sent. Check the chat before you answer again."
     case .cancelled:
       "Cancelled."
     }

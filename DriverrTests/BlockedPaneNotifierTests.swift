@@ -16,6 +16,8 @@ actor FakeNotificationCenter: NotificationScheduling {
     let title: String
     let body: String
     let userInfo: [String: String]
+    /// The actions the card offers. Defaulted, so a test about something else can leave it out.
+    var categoryID: String? = nil
   }
 
   private(set) var posts: [Post] = []
@@ -54,8 +56,11 @@ actor FakeNotificationCenter: NotificationScheduling {
     return grantsWhenAsked
   }
 
-  func post(id: String, title: String, body: String, userInfo: [String: String]) async {
-    posts.append(Post(id: id, title: title, body: body, userInfo: userInfo))
+  func post(
+    id: String, title: String, body: String, userInfo: [String: String], categoryID: String?
+  ) async {
+    posts.append(
+      Post(id: id, title: title, body: body, userInfo: userInfo, categoryID: categoryID))
   }
 
   /// Every `schedule` call, in order, and what each id holds now. A schedule under a held id
@@ -268,6 +273,62 @@ struct BlockedPaneNotifierTests {
         NotificationTapRouter.paneIDKey: "w1:p1",
       ]
     )
+    // No probe, so no card offers Approve and Deny.
+    #expect(posts.allSatisfy { $0.categoryID == nil })
+  }
+
+  // MARK: - Approve and Deny on the card
+
+  private let card = PermissionPromptCard(paneWitness: "term_w1p1", promptWitness: "toolu_1_0")
+
+  /// The chat's rule decides, through the probe the connection installs. Here the probe stands
+  /// in for it, with its answer per pane.
+  @Test("a pane the chat would answer with Approve and Deny gets the category and both witnesses")
+  func aPermissionPaneGetsTheCategory() async {
+    let center = FakeNotificationCenter(status: .authorized)
+    let notifier = notifier(center)
+    let card = card
+    notifier.promptCard = { pane in pane.id == "w1:p1" ? card : nil }
+
+    await notifier.sessionChanged(
+      to: tree([pane("w1:p1", status: .blocked), pane("w1:p3", status: .blocked)]),
+      isAppActive: false)
+
+    let posts = await center.posts
+    #expect(posts.count == 2)
+    #expect(posts.first?.categoryID == PermissionPromptCard.categoryID)
+    #expect(
+      posts.first?.userInfo == [
+        NotificationTapRouter.hostIDKey: host.id.uuidString,
+        NotificationTapRouter.paneIDKey: "w1:p1",
+        NotificationTapRouter.paneWitnessKey: "term_w1p1",
+        NotificationTapRouter.promptWitnessKey: "toolu_1_0",
+      ])
+    // Any other blocked pane: a question, a sign-in, a picker. Opening is all it offers.
+    #expect(posts.last?.categoryID == nil)
+    #expect(
+      posts.last?.userInfo == [
+        NotificationTapRouter.hostIDKey: host.id.uuidString,
+        NotificationTapRouter.paneIDKey: "w1:p3",
+      ])
+  }
+
+  /// The read takes a round trip or two, and the pane can be answered on the desk meanwhile.
+  /// A card posted after that would have nothing to withdraw it.
+  @Test("a pane answered while its prompt was being read gets no card")
+  func aPaneClearedDuringTheReadIsNotPosted() async {
+    let center = FakeNotificationCenter(status: .authorized)
+    let notifier = notifier(center)
+    let card = card
+    notifier.promptCard = { [notifier] _ in
+      await notifier.sessionChanged(
+        to: tree([pane("w1:p1", status: .working)]), isAppActive: false)
+      return card
+    }
+
+    await notifier.sessionChanged(to: tree([pane("w1:p1", status: .blocked)]), isAppActive: false)
+
+    #expect(await center.posts.isEmpty)
   }
 
   @Test("a pane that is already blocked is not posted about again")

@@ -93,6 +93,9 @@ protocol BackgroundRefreshSession {
   func connectForRefresh() async
   var isConnectedForRefresh: Bool { get }
   func snapshotForRefresh() async -> SessionTree?
+  /// What the chat would offer for a blocked pane in the snapshot, so its card can carry
+  /// Approve and Deny. See `ConnectionModel.permissionPromptCard(for:)`, which bounds it.
+  func permissionPromptCard(for pane: Pane) async -> PermissionPromptCard?
   func disconnect() async
 }
 
@@ -209,6 +212,9 @@ final class BackgroundRefreshRunner {
       center: environment.notifications,
       store: environment.announcedPanes
     )
+    // The reads cost a little of the run's budget, bounded by the connection's set-up
+    // deadline, and only for a pane about to be announced.
+    notifier.promptCard = { pane in await session.permissionPromptCard(for: pane) }
     await notifier.sessionChanged(to: tree, isAppActive: false)
 
     // This process has no `SettingsModel`, so it reads both preference stores and pushes

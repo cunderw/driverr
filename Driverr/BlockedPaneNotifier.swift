@@ -24,7 +24,10 @@ protocol NotificationScheduling: Sendable {
   /// in the background may be answered long after this returns. If the answer has not arrived,
   /// the status is still `.notDetermined` and the next newly blocked pane asks again.
   @discardableResult func requestAuthorization() async -> Bool
-  func post(id: String, title: String, body: String, userInfo: [String: String]) async
+  /// Posts a card at once. `categoryID` names the actions it offers, or `nil` for none.
+  func post(
+    id: String, title: String, body: String, userInfo: [String: String], categoryID: String?
+  ) async
   /// Adds a card that fires at `notification.trigger`. An existing request with the same id
   /// is replaced, which is what makes a second schedule of one reminder harmless.
   func schedule(_ notification: TimedNotification) async
@@ -71,6 +74,11 @@ final class BlockedPaneNotifier {
   private var arrivals = 0
   /// The stamp of the newest poll folded in so far. See `sessionChanged`.
   private var lastApplied = 0
+
+  /// Reads what the chat would offer for a pane about to be announced, so its card can carry
+  /// Approve and Deny. `nil`, or a `nil` answer, posts the card with no actions. The owner
+  /// sets it, because the reads go through its connection.
+  var promptCard: (@MainActor (Pane) async -> PermissionPromptCard?)?
 
   init(host: DriverrCore.Host, center: any NotificationScheduling, store: any AnnouncedPaneStore) {
     self.host = host
@@ -160,15 +168,25 @@ final class BlockedPaneNotifier {
     // `update` again, and a pane answered in the meantime would otherwise get a card that
     // nothing withdraws.
     for pane in outcome.announce where alerts.announced.contains(pane.id) {
+      let card = await promptCard?(pane)
+      // Again after the read, for the same reason: a poll during it can answer the pane.
+      guard alerts.announced.contains(pane.id) else { continue }
+      var userInfo = [
+        NotificationTapRouter.hostIDKey: host.id.uuidString,
+        NotificationTapRouter.paneIDKey: pane.id,
+      ]
+      // What the answer re-checks at send time. See `NotificationTapRouter.route(action:…)`.
+      if let card {
+        userInfo[NotificationTapRouter.paneWitnessKey] = card.paneWitness
+        userInfo[NotificationTapRouter.promptWitnessKey] = card.promptWitness
+      }
       await center.post(
         id: notificationID(for: pane.id),
         title: pane.title,
         // The title says which conversation and the host says which machine.
         body: "\(host.name) needs you",
-        userInfo: [
-          NotificationTapRouter.hostIDKey: host.id.uuidString,
-          NotificationTapRouter.paneIDKey: pane.id,
-        ]
+        userInfo: userInfo,
+        categoryID: PermissionPromptCard.notificationCategoryID(for: card)
       )
     }
   }

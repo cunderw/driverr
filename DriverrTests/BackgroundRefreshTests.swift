@@ -94,6 +94,15 @@ private final class FakeSession: BackgroundRefreshSession {
     return snapshot
   }
 
+  /// What the chat would offer, as the test sets it, and which panes were asked about.
+  var card: PermissionPromptCard?
+  private(set) var probed: [String] = []
+
+  func permissionPromptCard(for pane: Pane) async -> PermissionPromptCard? {
+    probed.append(pane.id)
+    return card
+  }
+
   func disconnect() async {
     steps.append(.disconnect)
     // As `ConnectionModel.disconnect` cancels `connectAttempt`: a handshake in flight ends here
@@ -161,6 +170,27 @@ struct BackgroundRefreshTests {
     #expect(posts.first?.userInfo[NotificationTapRouter.paneIDKey] == "w1:p1")
     // One request is one launch, so a run that did not reschedule would be the last.
     #expect(scheduler.scheduled == 1)
+  }
+
+  /// A background run has only its snapshot, so the card is read for the snapshot's pane.
+  @Test("a refresh's card for a permission prompt carries Approve and Deny")
+  func aRefreshPostsThePermissionCategory() async {
+    let center = FakeNotificationCenter(status: .authorized)
+    let session = FakeSession(snapshot: tree([pane("w1:p1", status: .blocked)]))
+    session.card = PermissionPromptCard(paneWitness: "term_w1p1", promptWitness: "toolu_1_0")
+    let runner = BackgroundRefreshRunner(
+      environment: environment(hosts: [workbox], center: center, scheduler: CountingScheduler()),
+      storedSelection: { self.workbox.id.uuidString },
+      makeSession: { _, _ in session }
+    )
+
+    await runner.run()
+
+    #expect(session.probed == ["w1:p1"])
+    let post = await center.posts.first
+    #expect(post?.categoryID == PermissionPromptCard.categoryID)
+    #expect(post?.userInfo[NotificationTapRouter.paneWitnessKey] == "term_w1p1")
+    #expect(post?.userInfo[NotificationTapRouter.promptWitnessKey] == "toolu_1_0")
   }
 
   /// The hidden tree goes to the notifier too, or a pane its own host already announced would

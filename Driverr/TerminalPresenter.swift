@@ -117,7 +117,8 @@ final class TerminalPresenter {
       await resumeRememberedPane(
         host: host, connections: connections, environment: environment)
       return
-    case .pane(let paneID), .paneSending(let paneID, _, _): target = .pane(id: paneID)
+    case .pane(let paneID), .paneSending(let paneID, _, _), .paneAnswering(let paneID, _, _):
+      target = .pane(id: paneID)
     case .shell: target = .shell
     }
 
@@ -132,6 +133,15 @@ final class TerminalPresenter {
     // is `false`. Without the wait, the pane the tap named would be dropped silently.
     await model.settledPhase()
     guard model.phase == .connected else { return }
+
+    // An answer reads the tree first. A pane that has gone gets no scene, so the host screen
+    // under it shows the refusal (`ConnectionModel.paneForAnswer`).
+    if case .paneAnswering(let paneID, let card, let answer) = intent {
+      guard let pane = await model.paneForAnswer(paneID) else { return }
+      present(host: host, model: model, target: target)
+      await model.answerPrompt(answer, card: card, on: pane)
+      return
+    }
 
     present(host: host, model: model, target: target)
     // Once, here, after the pane is up. Every early return above drops it, so a host that
@@ -251,6 +261,9 @@ final class TerminalPresenter {
       /// The pane, then `text` submitted to it once connected, if the pane still has
       /// `witness` (`Pane.sessionWitness`). The reset alert's Continue.
       case paneSending(String, witness: String, text: String)
+      /// The pane, then `answer` sent to it once connected, if fresh reads still show the
+      /// prompt `card` names. A permission prompt card's Approve or Deny.
+      case paneAnswering(String, card: PermissionPromptCard, answer: PermissionAnswer)
       case shell
       case host
     }

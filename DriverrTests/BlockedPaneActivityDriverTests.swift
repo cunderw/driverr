@@ -84,6 +84,7 @@ private final class StubSession: BackgroundRefreshSession {
   init(snapshot: SessionTree?) { self.snapshot = snapshot }
   func connectForRefresh() async {}
   func snapshotForRefresh() async -> SessionTree? { snapshot }
+  func permissionPromptCard(for pane: Pane) async -> PermissionPromptCard? { nil }
   func disconnect() async {}
 }
 

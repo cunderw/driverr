@@ -13,9 +13,13 @@ final class NotificationTapRouter: NSObject, UNUserNotificationCenterDelegate {
   /// a card posted by an older build.
   static let hostIDKey = "hostID"
   static let paneIDKey = "paneID"
-  /// `Pane.sessionWitness` when the card was scheduled. Only the reset alert carries it, and
-  /// its Continue sends only to a pane that still has it.
+  /// `Pane.sessionWitness` when the card was scheduled. The reset alert's Continue sends only
+  /// to a pane that still has it. A permission prompt's card carries it too, as
+  /// `PermissionPromptCard.paneWitness`.
   static let paneWitnessKey = "paneWitness"
+  /// `PermissionPromptCard.promptWitness`: the call a permission prompt's card was posted
+  /// for. Only a card offering Approve and Deny carries it.
+  static let promptWitnessKey = "promptWitness"
 
   private let presenter: TerminalPresenter
 
@@ -44,12 +48,26 @@ final class NotificationTapRouter: NSObject, UNUserNotificationCenterDelegate {
   /// if it still has the card's witness. herdr reuses positional pane ids, so the id alone
   /// can name another conversation. A card with no witness only opens the pane, as every
   /// other action and a plain tap do.
+  ///
+  /// A permission prompt's Approve and Deny open the pane and answer it once connected, if
+  /// fresh reads still show the prompt the card names. A card missing either witness only
+  /// opens the pane.
   @MainActor
   static func route(action: String, userInfo: [String: String], to presenter: TerminalPresenter) {
     guard let hostID = userInfo[hostIDKey].flatMap(UUID.init(uuidString:)),
       let paneID = userInfo[paneIDKey], !paneID.isEmpty
     else { return }
-    if action == LimitResetReminder.continueActionID,
+    if let answer = PermissionAnswer(actionID: action),
+      let paneWitness = userInfo[paneWitnessKey], !paneWitness.isEmpty,
+      let promptWitness = userInfo[promptWitnessKey], !promptWitness.isEmpty
+    {
+      presenter.requestOpen(
+        hostID: hostID,
+        intent: .paneAnswering(
+          paneID,
+          card: PermissionPromptCard(paneWitness: paneWitness, promptWitness: promptWitness),
+          answer: answer))
+    } else if action == LimitResetReminder.continueActionID,
       let witness = userInfo[paneWitnessKey], !witness.isEmpty
     {
       presenter.requestOpen(
