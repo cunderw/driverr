@@ -55,6 +55,18 @@ struct LiveActivityAnswerTests {
     #expect(received == [request])
   }
 
+  /// Before iOS 27 the system may run it in the widget's process, where no handler is set.
+  @Test("the intent fails, rather than answering nothing, in a process with no handler")
+  func theIntentFailsWithoutAHandler() async {
+    let installed = AnswerPermissionPromptIntent.handler
+    defer { AnswerPermissionPromptIntent.handler = installed }
+    AnswerPermissionPromptIntent.handler = nil
+
+    await #expect(throws: AnswerPermissionPromptIntentError.notInTheApp) {
+      _ = try await AnswerPermissionPromptIntent(request).perform()
+    }
+  }
+
   // MARK: - The built artifacts
 
   private func actions(in bundle: URL) throws -> [String: Any] {
@@ -156,8 +168,43 @@ struct LiveActivityAnswerTests {
     }
 
     let result = await probe.card(for: blocked("w1:p2"), within: .milliseconds(50))
+    // Cancels the read, and with it the sleep.
+    probe.reset()
 
     #expect(result == nil)
+  }
+
+  @Test("a spent budget returns what has landed and starts no read")
+  func aSpentBudgetStartsNoRead() async {
+    let probe = PromptCardProbe()
+    var reads = 0
+    probe.read = { [card] _ in
+      reads += 1
+      return card
+    }
+
+    #expect(await probe.card(for: blocked("w1:p2"), within: .zero) == nil)
+    #expect(reads == 0)
+    _ = await probe.card(for: blocked("w1:p2"))
+    #expect(await probe.card(for: blocked("w1:p2"), within: .zero) == .some(card))
+    #expect(reads == 1)
+  }
+
+  @Test("a forgotten pane is read again")
+  func aForgottenPaneIsReadAgain() async {
+    let probe = PromptCardProbe()
+    var reads = 0
+    probe.read = { [card] _ in
+      reads += 1
+      return card
+    }
+
+    _ = await probe.card(for: blocked("w1:p2"))
+    probe.forget("w1:p2")
+    #expect(probe.cards.isEmpty)
+    _ = await probe.card(for: blocked("w1:p2"))
+
+    #expect(reads == 2)
   }
 
   @Test("a bounded wait returns a landed read, card or none")

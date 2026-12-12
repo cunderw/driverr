@@ -1,6 +1,7 @@
 #if os(iOS)
 import AppIntents
 import Foundation
+import os
 
 /// The Live Activity's Approve or Deny.
 ///
@@ -24,6 +25,11 @@ public struct AnswerPermissionPromptIntent: LiveActivityIntent {
   /// Not offered in Shortcuts or Spotlight. It answers one card's prompt and nothing else.
   public static let isDiscoverable = false
 
+  /// The app only. Both bundles link `DriverrCore` and list the intent, and the system may
+  /// otherwise run it in either. The widget's process has no `handler`.
+  @available(iOS 27.0, *)
+  public static var allowedExecutionTargets: IntentExecutionTargets { .main }
+
   @Parameter(title: "Host") public var hostID: String?
   @Parameter(title: "Pane") public var paneID: String?
   @Parameter(title: "Pane Witness") public var paneWitness: String?
@@ -45,14 +51,32 @@ public struct AnswerPermissionPromptIntent: LiveActivityIntent {
 
   @MainActor
   public func perform() async throws -> some IntentResult {
+    // Before iOS 27 nothing keeps the system from running this in the widget's process,
+    // where `DriverrApp` never ran. Fail there rather than answer nothing in silence.
+    guard let handler = Self.handler else {
+      Self.log.error("AnswerPermissionPromptIntent ran in a process with no handler")
+      throw AnswerPermissionPromptIntentError.notInTheApp
+    }
     // A request this build cannot read does nothing, as an unknown URL does.
     if let request = PermissionPromptAnswerRequest(
       hostID: hostID, paneID: paneID, paneWitness: paneWitness, promptWitness: promptWitness,
       answer: answer)
     {
-      Self.handler?(request)
+      handler(request)
     }
     return .result()
+  }
+
+  private static let log = Logger(subsystem: "com.cunderw.driverr", category: "LiveActivity")
+}
+
+/// Why `AnswerPermissionPromptIntent` did not answer.
+public enum AnswerPermissionPromptIntentError: Error, CustomLocalizedStringResourceConvertible {
+  /// It ran outside the app, where nothing can open the pane.
+  case notInTheApp
+
+  public var localizedStringResource: LocalizedStringResource {
+    "Open Driverr to answer this prompt."
   }
 }
 

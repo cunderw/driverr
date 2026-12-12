@@ -919,6 +919,29 @@ struct TerminalPresenterTests {
     #expect(composer?.failure == .promptNoLongerWaiting)
   }
 
+  /// The foreground path that puts the buttons on the card: a poll tracks the blocked pane,
+  /// the read lands, and the registry's next pass carries the card.
+  @Test("a blocked pane's prompt read reaches the Live Activity's pass once it lands")
+  func aLandedReadReachesTheLiveActivity() async throws {
+    let control = FakeControl()
+    let (_, registry, environment) = answering(
+      Conversation(Self.waiting(on: "cargo test")), control: control)
+    let card = try await postedCard(environment)
+    var passes: [[HostActivityObservation]] = []
+    registry.onLiveActivityInputChanged = { observations, _ in
+      passes.append(observations)
+      Waker.signalShared()
+    }
+    let model = registry.model(for: host, environment: environment)
+
+    await model.connect(password: "hunter2", persistence: .promptEveryTime)
+    await model.session?.refresh()
+
+    await waitUntilSignalled("a pass carries the pane's card") {
+      passes.last?.first { $0.hostID == host.id }?.promptCards?["w1:p2"] == card
+    }
+  }
+
   /// A refused tap proves the card's prompt is not the one waiting, so the read behind the
   /// card's buttons is dropped and taken again, and the next pass draws the card from it.
   @Test("a refusal drops the pane's prompt read, so the card stops offering the old prompt")

@@ -10,7 +10,8 @@ import DriverrCore
 /// A read that comes back `nil` is kept too, whether the pane has no permission prompt or the
 /// read failed. Reading again on every poll would cost a transcript page every three seconds
 /// for a pane waiting on any other question. The pane gets a fresh read the next time it
-/// blocks.
+/// blocks, on a new link (`ConnectionModel` resets the probe there), and after a refused tap
+/// (`forget`).
 @MainActor
 final class PromptCardProbe {
   /// The read itself. Set by the owner, because it goes through the owner's connection.
@@ -59,6 +60,13 @@ final class PromptCardProbe {
   /// its own, as `BlockedPaneNotifier` leaves its reads, because nothing under it checks
   /// cancellation.
   func card(for pane: Pane, within budget: Duration) async -> PermissionPromptCard?? {
+    // No time left: what has landed, and no new read.
+    guard budget > .zero else {
+      guard let entry = entries[pane.id], entry.witness == Self.witness(of: pane) else {
+        return nil
+      }
+      return entry.result
+    }
     let read = entry(for: pane)
     if let result = read.result { return result }
     return await withCheckedContinuation { continuation in
@@ -72,7 +80,14 @@ final class PromptCardProbe {
     }
   }
 
-  /// Forgets every read, for a connection that went away.
+  /// Forgets the read for `paneID`, so the next `track` reads the pane again. For a tap the
+  /// app refused because the prompt changed: the read behind the card's buttons is wrong.
+  func forget(_ paneID: String) {
+    entries[paneID]?.task.cancel()
+    entries[paneID] = nil
+  }
+
+  /// Forgets every read, for a connection that went away or a new link.
   func reset() {
     for entry in entries.values { entry.task.cancel() }
     entries = [:]

@@ -220,18 +220,21 @@ final class BackgroundRefreshRunner {
     )
     // The reads cost a little of the run's budget, bounded by the connection's set-up
     // deadline, and only for a pane about to be announced. One read per pane, shared with
-    // the Live Activity below.
+    // the Live Activity below, and one deadline for both waits.
+    let readsEnd = ContinuousClock.now + promptReadBudget
     let promptCards = PromptCardProbe()
     promptCards.read = { pane in await session.permissionPromptCard(for: pane) }
     notifier.promptCard = { pane in await promptCards.card(for: pane) }
     await notifier.sessionChanged(to: tree, isAppActive: false)
 
     // The card draws Approve and Deny only for a lone blocked pane, so only that pane is read,
-    // within the notifier's own budget. A read that does not land in time says nothing, and
-    // the card keeps the prompt it has for the same pane (`HostActivityObservation.promptCards`).
+    // in what is left of the deadline the notifier's wait started. A read that does not land
+    // in time says nothing, and the card keeps the prompt it has for the same pane
+    // (`HostActivityObservation.promptCards`).
     var observedCards: [String: PermissionPromptCard]?
     if tree.blockedPanes.count == 1, let pane = tree.blockedPanes.first,
-      let landed = await promptCards.card(for: pane, within: promptReadBudget)
+      let landed = await promptCards.card(
+        for: pane, within: max(.zero, readsEnd - ContinuousClock.now))
     {
       observedCards = landed.map { [pane.id: $0] } ?? [:]
     }

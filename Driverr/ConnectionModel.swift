@@ -723,6 +723,8 @@ final class ConnectionModel {
           self?.announceBlockedPanes()
         }
         self.session = session
+        // A read on the old link may have failed and been kept as "no card". Read again.
+        promptCards.reset()
         for _ in 0..<carried { session.startLiveUpdates() }
         // A reconnect that nothing holds still has to publish a tree, or the cover rule cannot
         // see this host's core id and the host that added its machine keeps listing it. A Task,
@@ -1051,7 +1053,13 @@ final class ConnectionModel {
       for: answer, pane: pane, transcript: reads?.transcript, screen: reads?.screen)
     {
     case .send(let key): await composer.send(key)
-    case .refuse(let error): composer.refuse(error)
+    case .refuse(let error):
+      composer.refuse(error)
+      // The read behind the card's buttons named another prompt. Without this, the card would
+      // keep offering it until the pane is next seen not blocked. The pass drops the buttons,
+      // and the next poll reads the pane again.
+      promptCards.forget(pane.id)
+      onLiveActivityInputChanged?()
     }
   }
 

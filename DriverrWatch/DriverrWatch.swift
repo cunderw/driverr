@@ -306,10 +306,17 @@ private struct BlockedPaneCard: View {
 /// there, once fresh reads show the same prompt still waits. Deny on the leading side and
 /// Approve on the trailing side, the order of an alert's Cancel and its action. Deny takes the
 /// destructive role. Approve takes the accent fill the calm headline uses, with its readable
-/// foreground, or the system's prominent style without a published theme.
+/// foreground, from the default theme before the app has published one.
 private struct AnswerButtons: View {
   let answers: [PermissionPromptAnswerRequest]
   let theme: WidgetThemeSnapshot.Half?
+
+  /// The published theme's accent, or the default theme's before the app has published one,
+  /// so the label always takes the measured readable foreground. A fixed white on the system
+  /// blue reads 3.42:1.
+  private var accent: WidgetThemeSnapshot.Half {
+    theme ?? WidgetThemeSnapshot(theme: .default).dark
+  }
 
   var body: some View {
     HStack(spacing: 8) {
@@ -324,8 +331,8 @@ private struct AnswerButtons: View {
           label(approve)
         }
         .buttonStyle(.borderedProminent)
-        .tint(theme.map { Color($0.accent) })
-        .foregroundStyle(theme.map { Color($0.accentForeground) } ?? .white)
+        .tint(Color(accent.accent))
+        .foregroundStyle(Color(accent.accentForeground))
       }
     }
   }
