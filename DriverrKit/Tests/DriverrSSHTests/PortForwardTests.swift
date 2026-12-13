@@ -427,13 +427,13 @@ private final class TCPTarget: Sendable {
 
   /// Binds `port` once it is free. A spawn in flight can hold a just-closed listener's port
   /// for a moment (issue #210), and the bind fails with "Address already in use" until then.
-  /// Retries for five seconds, then throws the last error.
+  /// Retries only that error, for five seconds, then throws it. Any other error throws at once.
   static func startWhenFree(_ behaviour: Behaviour, port: Int) async throws -> TCPTarget {
     let deadline = ContinuousClock.now + .seconds(5)
     while true {
       do {
         return try await start(behaviour, port: port)
-      } catch {
+      } catch let error as IOError where error.errnoCode == EADDRINUSE {
         if ContinuousClock.now >= deadline { throw error }
         try await Task.sleep(for: .milliseconds(10))
       }
