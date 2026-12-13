@@ -347,4 +347,57 @@ struct ProvenanceCaptionLayoutTests {
       )
     }
   }
+
+  /// The caption's text and the git line's text start at one x whichever glyph the caption
+  /// draws, because both glyphs sit in one column. 1 px is a third of a point on these screens.
+  @Test("the caption and the git line start their text at one x, for the matched and the exact variant")
+  func theGitTextStartsWhereTheCaptionDoes() {
+    let branch = GitStatus(head: .branch("main"), upstream: "origin/main", ahead: 2, behind: 0, hasChanges: true)
+    let onePixel: CGFloat = 1.0 / 3.0
+    for (name, header) in [("matched", widestHeader()), ("exact", recordHeader())] {
+      for size in [DynamicTypeSize.large, .accessibility1, .accessibility3] {
+        var caption = CGRect.zero
+        var git = CGRect.zero
+        let window = HostedProbe.window(
+          ProvenanceRow(
+            header: header,
+            gitStatus: branch,
+            onCaptionFrame: { frame, _ in caption = frame },
+            onGitTextFrame: { git = $0 }
+          )
+          .environment(\.dynamicTypeSize, size),
+          size: CGSize(width: HostedProbe.phone.width, height: HostedProbe.phone.height)
+        )
+        withExtendedLifetime(window) {}
+        #expect(caption.width > 0 && git.width > 0, "\(name) at \(size): a line did not lay out.")
+        #expect(
+          abs(caption.minX - git.minX) <= onePixel,
+          "\(name) at \(size): the caption starts at x \(caption.minX) and the git text at \(git.minX).")
+      }
+    }
+  }
+
+  /// The column is sized for the widest glyph, so no glyph spills out of it into the gap.
+  @Test("every glyph the row draws fits the glyph column")
+  func everyGlyphFitsTheColumn() {
+    var widths: [String: CGFloat] = [:]
+    let window = HostedProbe.window(
+      VStack {
+        ForEach(["doc.text", "checkmark.circle.fill"], id: \.self) { name in
+          Image(systemName: name).font(.caption).fixedSize().measuredFrame { widths[name] = $0.width }
+        }
+        Image(systemName: "arrow.triangle.branch").imageScale(.small).font(.caption).fixedSize()
+          .measuredFrame { widths["arrow.triangle.branch"] = $0.width }
+      },
+      size: CGSize(width: HostedProbe.phone.width, height: HostedProbe.phone.height)
+    )
+    withExtendedLifetime(window) {}
+    print("[provenance glyphs] \(widths.sorted { $0.key < $1.key })")
+    #expect(widths.count == 3)
+    for (name, width) in widths {
+      #expect(
+        width > 0 && width <= ProvenanceRow.glyphColumnWidth + 0.01,
+        "\(name) is \(width) pt wide; the column is \(ProvenanceRow.glyphColumnWidth) pt.")
+    }
+  }
 }

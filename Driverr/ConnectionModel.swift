@@ -731,9 +731,11 @@ final class ConnectionModel {
           // After `apply`, on the stored tree, because the notification rule needs the whole
           // tree.
           self?.announceBlockedPanes()
-          // Only while a screen holds live updates, so a background pass never runs git on the
-          // user's machines. After each read and never more often; see `PaneGitStates`.
-          if session.isLive, let gitStates = self?.gitStates {
+          // Only while a screen holds live updates and the app is in front. A hold outlives
+          // backgrounding, and Continue in Background polls through this same model, so
+          // `isLive` alone would run git with nobody looking. After each read and never more
+          // often; see `PaneGitStates`.
+          if session.isLive, self?.isAppActive() == true, let gitStates = self?.gitStates {
             Task { await gitStates.refresh(panes: changes.livePanes) }
           }
         }

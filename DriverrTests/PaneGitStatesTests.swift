@@ -128,7 +128,8 @@ struct PaneGitStatesTests {
     #expect(store.statuses.keys.map(\.directory) == ["~/dev/tower"])
   }
 
-  /// Whether the runner lookup finds a link. A class, so the closure reads the current value.
+  /// A switch a closure reads when it runs: whether the runner lookup finds a link, or whether
+  /// the app is in front. A class, so the closure reads the current value.
   @MainActor
   final class Reachable {
     var isOn = true
@@ -192,9 +193,8 @@ struct ConnectionGitStatesTests {
     }
   }
 
-  @Test("a read with no live holder runs no git, and a live read fills the store from the host's runner")
-  func onlyWhileLive() async throws {
-    let log = GitCommandLog()
+  /// A connected model whose host runner answers git from a fake and counts each git command.
+  private func connectedModel(log: GitCommandLog) async throws -> ConnectionModel {
     let fake = FakeGitHost(repositories: [
       "~/dev/driverr": GitStatus(head: .branch("main"), hasChanges: true)
     ])
@@ -221,6 +221,13 @@ struct ConnectionGitStatesTests {
     let model = ConnectionModel(host: workbox, environment: environment)
     await model.connect(password: "hunter2", persistence: .promptEveryTime)
     #expect(model.phase == .connected)
+    return model
+  }
+
+  @Test("a read with no live holder runs no git, and a live read fills the store from the host's runner")
+  func onlyWhileLive() async throws {
+    let log = GitCommandLog()
+    let model = try await connectedModel(log: log)
     let session = try #require(model.session)
     let gitStates = try #require(model.gitStates)
 
@@ -239,6 +246,37 @@ struct ConnectionGitStatesTests {
     let pane = try #require(FakeControl.seededTree.pane(id: "w1:p1"))
     await waitUntil { gitStates.status(for: pane) != nil }
     #expect(gitStates.status(for: pane)?.head == .branch("main"))
+    #expect(await log.count > 0)
+  }
+
+  /// A hold outlives backgrounding, and Continue in Background polls through the foreground
+  /// model, so a held session in the background must still run no git.
+  @Test("a held session runs no git while the app is not in front, and does once it is")
+  func notWhileInTheBackground() async throws {
+    let log = GitCommandLog()
+    let model = try await connectedModel(log: log)
+    let session = try #require(model.session)
+    let gitStates = try #require(model.gitStates)
+    let isActive = PaneGitStatesTests.Reachable()
+    isActive.isOn = false
+    model.isAppActive = { isActive.isOn }
+
+    // The hold's first read lands while the app is away.
+    session.startLiveUpdates()
+    defer { session.stopLiveUpdates() }
+    await waitUntil {
+      if case .loaded = session.state { true } else { false }
+    }
+    #expect(session.isLive)
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(await log.count == 0)
+    #expect(gitStates.statuses.isEmpty)
+
+    // Back in front, the next read runs git through the same runner.
+    isActive.isOn = true
+    await session.refresh()
+    let pane = try #require(FakeControl.seededTree.pane(id: "w1:p1"))
+    await waitUntil { gitStates.status(for: pane) != nil }
     #expect(await log.count > 0)
   }
 }

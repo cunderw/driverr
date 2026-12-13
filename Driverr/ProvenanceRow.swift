@@ -36,7 +36,9 @@ struct ProvenanceRow: View {
     VStack(alignment: .leading, spacing: 2) {
       captionLine
       if let gitStatus {
-        GitStatusLabel(status: gitStatus, glyphGap: Self.glyphGap)
+        GitStatusLabel(
+          status: gitStatus, glyphGap: Self.glyphGap, glyphColumnWidth: Self.glyphColumnWidth,
+          onTextFrame: onGitTextFrame)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
@@ -82,10 +84,13 @@ struct ProvenanceRow: View {
     HStack(spacing: Self.glyphGap) {
       // Hidden, because `checkmark.circle` adds an implicit "Selected" label and trait, and
       // the row says its own sentence.
-      Image(systemName: header.isExact ? "checkmark.circle.fill" : "doc.text")
-        .font(.caption)
-        .foregroundStyle(header.isExact ? Color.green : Color.secondary)
-        .accessibilityHidden(true)
+      // In one column with the git line's glyph, so the two lines' text starts at one x.
+      GlyphColumn(width: Self.glyphColumnWidth) {
+        Image(systemName: header.isExact ? "checkmark.circle.fill" : "doc.text")
+          .font(.caption)
+          .foregroundStyle(header.isExact ? Color.green : Color.secondary)
+      }
+      .accessibilityHidden(true)
       // The whole caption where it fits, then the short one, which drops a segment and keeps
       // the age. Cutting a word reads as a bug, so neither of those may truncate: each is
       // `fixedSize`, or `ViewThatFits` would see every candidate fit.
@@ -144,6 +149,10 @@ struct ProvenanceRow: View {
     }
   }
 
+  /// Where a hosted layout test reads the git line's text frame. Same contract as
+  /// `onCaptionFrame`.
+  var onGitTextFrame: (@MainActor (CGRect) -> Void)?
+
   /// Where a hosted layout test reads the context count's frame. Same contract as
   /// `onCaptionFrame`.
   var onCountFrame: (@MainActor (CGRect) -> Void)?
@@ -161,4 +170,7 @@ struct ProvenanceRow: View {
   static let horizontalPadding: CGFloat = 16
   /// Between the glyph and the caption.
   static let glyphGap: CGFloat = 8
+  /// The glyph column at the default text size: wide enough for the widest of the row's glyphs,
+  /// `checkmark.circle.fill`. `ProvenanceCaptionLayoutTests` measures each glyph against it.
+  static let glyphColumnWidth: CGFloat = 12
 }
