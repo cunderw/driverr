@@ -18,6 +18,9 @@ struct SessionTreeView: View {
   /// tree can render without a connection. No cache means no quote, the same as an
   /// unreadable transcript, and neither is an error.
   var transcripts: PaneTranscriptCache?
+  /// The agent panes' git state, drawn under a row's subtitle. Optional for `transcripts`'s
+  /// reason: no store means no line.
+  var gitStates: PaneGitStates?
   /// What to do when a pane is chosen. `nil` makes the rows inert.
   var onSelect: ((Pane) -> Void)?
 
@@ -621,6 +624,9 @@ struct SessionTreeView: View {
               .foregroundStyle(.secondary)
               .lineLimit(1)
               .truncationMode(.head)
+          }
+          if let git = gitStates?.status(for: pane) {
+            GitStatusLabel(status: git)
           }
         }
         Spacer()

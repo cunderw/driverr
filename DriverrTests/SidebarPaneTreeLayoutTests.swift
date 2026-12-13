@@ -51,6 +51,9 @@ struct SidebarPaneTreeLayoutTests {
         tree: Self.tree,
         disclosure: .constant(SidebarDisclosure()),
         indent: SidebarPaneTree.hostIndent,
+        // Every agent row carries a long branch with changes and arrows, so the title column
+        // is measured with the git line under it.
+        gitStatus: { $0.agent == nil ? nil : Self.longBranch },
         onPaneTitleFrame: sink
       )
     }
@@ -70,6 +73,11 @@ struct SidebarPaneTreeLayoutTests {
     walk(view)
     return found.sorted { $0.minY < $1.minY }
   }
+
+  /// A branch far wider than the column, with every part of the git line drawn.
+  private static let longBranch = GitStatus(
+    head: .branch("feat/201-show-the-git-branch-and-state-of-every-agent-pane-in-its-row"),
+    upstream: "origin/feat/201", ahead: 12, behind: 3, hasChanges: true)
 
   /// The longest title in the tree, whose every word has to fit the column whole.
   private static let longTitle = "needs a decision about the connection pool"

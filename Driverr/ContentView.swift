@@ -1216,6 +1216,7 @@ struct ContentView: View {
       indent: SidebarPaneTree.hostIndent,
       // `existingModel` only: a row must not fetch a transcript. See `SessionTreeView`.
       stop: { pane in model?.transcripts?.existingModel(for: pane.id)?.transcript?.agentStop },
+      gitStatus: { pane in model?.gitStates?.status(for: pane) },
       session: model?.session
     )
     // Workspaces start from the first tree's default, once per host.

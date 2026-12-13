@@ -109,6 +109,8 @@ struct ChatProvenance: Equatable {
   var source: TranscriptSource
   var session: AgentSession?
   var contextUsage: ContextUsage?
+  /// The pane directory's git state, on the row's second line.
+  var gitStatus: GitStatus? = nil
 }
 
 /// Everything a row draws from that is not part of its own `TranscriptTurn`.

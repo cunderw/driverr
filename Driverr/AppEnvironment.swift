@@ -364,9 +364,14 @@ struct AppEnvironment {
       // In memory, so a decline cannot reach the next launch.
       hookOffers: InMemoryHookOfferStore(),
       makeHookRunners: { _ in hookFixture.runners },
-      // A listing goes to the folder fixture and anything else to the key fixture.
+      // A git status read goes to the git fixture, a listing to the folder fixture and anything
+      // else to the key fixture.
       makeHostCommandRunner: { _ in
         { command in
+          if let git = gitFixture.answer(command) {
+            if isGitSlow { try await Task.sleep(for: .seconds(4)) }
+            return git
+          }
           if let file = try await fileFixture.run(command) { return file }
           if let listing = directoryFixture.answer(command) { return listing }
           return try await keyFixture.run(command)
@@ -470,6 +475,23 @@ struct AppEnvironment {
     ],
     unavailable: ["/home/uitest/Documents"]
   )
+
+  /// The git state of the seeded session's agent panes. `~/dev/driverr` is a branch with
+  /// changes, ahead of its upstream; `~/dev/tower` is a detached head with nothing changed;
+  /// `~/wiki` is not a repository, so its pane shows nothing.
+  /// `-uiTestingSlowGit`: each git status read takes four seconds, so the git line arrives
+  /// after a pane opened straight after connecting has drawn. A host answers a first read late
+  /// too; the fixture otherwise answers before the first frame.
+  static var isGitSlow: Bool {
+    ProcessInfo.processInfo.arguments.contains("-uiTestingSlowGit")
+  }
+
+  static let gitFixture = FakeGitHost(repositories: [
+    "~/dev/driverr": GitStatus(
+      head: .branch("main"), upstream: "origin/main", ahead: 2, behind: 0, hasChanges: true),
+    "~/dev/tower": GitStatus(
+      head: .detached(oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), hasChanges: false),
+  ])
 
   // MARK: - Driverr's agent hooks
 

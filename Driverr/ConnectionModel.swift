@@ -88,6 +88,11 @@ final class ConnectionModel {
   /// The composer bar is rebuilt by a switch to Terminal and back, and a failed reply must
   /// still be there with its text. The bar's own `@State` would lose it.
   private(set) var composers: PaneComposerCache?
+  /// The git state of the agent panes' directories, for the pane rows and the chat.
+  ///
+  /// Kept across a reconnect, like `composers`, so a row's branch does not vanish and come
+  /// back: its runner resolves the link on every read. `disconnect()` clears it.
+  private(set) var gitStates: PaneGitStates?
   /// Which surface each of this host's panes was last left on.
   ///
   /// Here because the connection outlives the terminal scene. Not optional and never cleared
@@ -704,6 +709,11 @@ final class ConnectionModel {
             }
           )
         }
+        if gitStates == nil {
+          // Per pane, through `commandRunner(forPane:)`, so a pane on a machine a core added is
+          // read on that machine, and with no link the read is skipped.
+          gitStates = PaneGitStates { [weak self] pane in self?.commandRunner(forPane: pane.id) }
+        }
         herdrAvailability = availability
         // The new session takes over the old one's live-update holders. See
         // `SessionModel.handOverConsumers()`.
@@ -716,11 +726,18 @@ final class ConnectionModel {
         // The session's updates drive conversation freshness, so there is no second poller. A
         // snapshot is a few KB; a first transcript page is up to 100 KB. See
         // `SessionModel.Changes`.
-        session.onSessionChanged = { [weak self] changes in
+        session.onSessionChanged = { [weak self, unowned session] changes in
           self?.apply(changes)
           // After `apply`, on the stored tree, because the notification rule needs the whole
           // tree.
           self?.announceBlockedPanes()
+          // Only while a screen holds live updates and the app is in front. A hold outlives
+          // backgrounding, and Continue in Background polls through this same model, so
+          // `isLive` alone would run git with nobody looking. After each read and never more
+          // often; see `PaneGitStates`.
+          if session.isLive, self?.isAppActive() == true, let gitStates = self?.gitStates {
+            Task { await gitStates.refresh(panes: changes.livePanes) }
+          }
         }
         self.session = session
         // A read on the old link may have failed and been kept as "no card". Read again.
@@ -1109,6 +1126,7 @@ final class ConnectionModel {
     transcripts = nil
     paneScreens = nil
     composers = nil
+    gitStates = nil
     herdrAvailability = nil
     signInURL = nil
     phase = .idle

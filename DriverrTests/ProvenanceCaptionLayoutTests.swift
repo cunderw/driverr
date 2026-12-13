@@ -78,13 +78,15 @@ struct ProvenanceCaptionLayoutTests {
 
   /// The caption's and the context count's frames when the row carries a count.
   private func frames(
-    at width: CGFloat, usage: ContextUsage, typeSize: DynamicTypeSize = .large
+    at width: CGFloat, usage: ContextUsage, typeSize: DynamicTypeSize = .large,
+    gitStatus: GitStatus? = nil
   ) -> (caption: Drawn, count: CGRect) {
     var caption = Drawn()
     var count = CGRect.zero
     let window = HostedProbe.window(
       ProvenanceRow(
         header: widestHeader(contextUsage: usage),
+        gitStatus: gitStatus,
         onCaptionFrame: { caption = Drawn(frame: $0, variant: $1) },
         onCountFrame: { count = $0 }
       )
@@ -318,6 +320,84 @@ struct ProvenanceCaptionLayoutTests {
         \(ax1.caption.frame.width) at AX1: the row is not capped.
         """
       )
+    }
+  }
+
+  /// The git state is a line of its own, so the longest branch changes nothing on the caption's
+  /// line: not its variant, not its width, not the count beside it.
+  @Test("a long branch on the second line leaves the caption line as it was, at AX1 and AX3")
+  func theGitLineLeavesTheCaptionAlone() {
+    let branch = GitStatus(
+      head: .branch("feat/201-show-the-git-branch-and-state-of-every-agent-pane-in-its-row"),
+      upstream: "origin/feat/201", ahead: 12, behind: 3, hasChanges: true)
+    let width = HostedProbe.phone.width
+    for size in [DynamicTypeSize.large, .accessibility1, .accessibility3] {
+      let without = frames(at: width, usage: Self.widestCount, typeSize: size)
+      let with = frames(at: width, usage: Self.widestCount, typeSize: size, gitStatus: branch)
+      #expect(
+        with.caption.variant == without.caption.variant
+          && abs(with.caption.frame.width - without.caption.frame.width) < 0.5
+          && abs(with.count.minX - without.count.minX) < 0.5,
+        """
+        At \(size) the git line moved the caption line: \(String(describing: with.caption.variant)) \
+        \(with.caption.frame.width) pt, count at \(with.count.minX), against \
+        \(String(describing: without.caption.variant)) \(without.caption.frame.width) pt and \
+        \(without.count.minX) without it.
+        """
+      )
+    }
+  }
+
+  /// The caption's text and the git line's text start at one x whichever glyph the caption
+  /// draws, because both glyphs sit in one column. 1 px is a third of a point on these screens.
+  @Test("the caption and the git line start their text at one x, for the matched and the exact variant")
+  func theGitTextStartsWhereTheCaptionDoes() {
+    let branch = GitStatus(head: .branch("main"), upstream: "origin/main", ahead: 2, behind: 0, hasChanges: true)
+    let onePixel: CGFloat = 1.0 / 3.0
+    for (name, header) in [("matched", widestHeader()), ("exact", recordHeader())] {
+      for size in [DynamicTypeSize.large, .accessibility1, .accessibility3] {
+        var caption = CGRect.zero
+        var git = CGRect.zero
+        let window = HostedProbe.window(
+          ProvenanceRow(
+            header: header,
+            gitStatus: branch,
+            onCaptionFrame: { frame, _ in caption = frame },
+            onGitTextFrame: { git = $0 }
+          )
+          .environment(\.dynamicTypeSize, size),
+          size: CGSize(width: HostedProbe.phone.width, height: HostedProbe.phone.height)
+        )
+        withExtendedLifetime(window) {}
+        #expect(caption.width > 0 && git.width > 0, "\(name) at \(size): a line did not lay out.")
+        #expect(
+          abs(caption.minX - git.minX) <= onePixel,
+          "\(name) at \(size): the caption starts at x \(caption.minX) and the git text at \(git.minX).")
+      }
+    }
+  }
+
+  /// The column is sized for the widest glyph, so no glyph spills out of it into the gap.
+  @Test("every glyph the row draws fits the glyph column")
+  func everyGlyphFitsTheColumn() {
+    var widths: [String: CGFloat] = [:]
+    let window = HostedProbe.window(
+      VStack {
+        ForEach(["doc.text", "checkmark.circle.fill"], id: \.self) { name in
+          Image(systemName: name).font(.caption).fixedSize().measuredFrame { widths[name] = $0.width }
+        }
+        Image(systemName: "arrow.triangle.branch").imageScale(.small).font(.caption).fixedSize()
+          .measuredFrame { widths["arrow.triangle.branch"] = $0.width }
+      },
+      size: CGSize(width: HostedProbe.phone.width, height: HostedProbe.phone.height)
+    )
+    withExtendedLifetime(window) {}
+    print("[provenance glyphs] \(widths.sorted { $0.key < $1.key })")
+    #expect(widths.count == 3)
+    for (name, width) in widths {
+      #expect(
+        width > 0 && width <= ProvenanceRow.glyphColumnWidth + 0.01,
+        "\(name) is \(width) pt wide; the column is \(ProvenanceRow.glyphColumnWidth) pt.")
     }
   }
 }
