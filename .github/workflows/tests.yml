@@ -1,6 +1,5 @@
-# DIAGNOSTIC for #210, never merged. Each leg is one fresh VM running the kit exactly as the
-# normal Tests job does. Half the legs run main's code, half run the code of failing run
-# 48915250676 (merge commit 0e064e9), each with the same diagnostics on top.
+# DIAGNOSTIC for #210, never merged. Round 3: on a fresh hosted VM, does a connect to a closed
+# listener's port succeed while another thread spawns processes?
 name: Tests
 
 on:
@@ -19,36 +18,18 @@ defaults:
     shell: bash
 
 jobs:
-  kit:
-    name: DIAG210 ${{ matrix.code }} leg ${{ matrix.leg }}
+  listener:
+    name: DIAG210 listener leg ${{ matrix.leg }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        code: [main, old]
-        leg: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+        leg: [1, 2]
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ matrix.code == 'old' && 'diag/210-hosted-old' || github.event.pull_request.head.sha }}
-
-      - name: Port allocation settings and listeners
+      - name: Listener experiment
         run: |
-          git log --oneline -1
-          sysctl hw.ncpu net.inet.tcp.randomize_ports net.inet.ip.portrange.first \
-            net.inet.ip.portrange.last || true
-          sudo -n lsof -nP -iTCP -sTCP:LISTEN || true
-
-      - name: Metal toolchain
-        run: xcodebuild -downloadComponent MetalToolchain
-
-      - name: swift test
-        continue-on-error: true
-        run: swift test --package-path DriverrKit 2>&1 | tee "$RUNNER_TEMP/kit.log"
-
-      - name: Summary
-        if: always()
-        run: |
-          grep -E 'DIAG210|✘|Test run with' "$RUNNER_TEMP/kit.log" | cut -c1-400 || true
-          echo "SUMMARY code=${{ matrix.code }} leg=${{ matrix.leg }} close-fail=$(grep -c 'DIAG210 FAIL port=' "$RUNNER_TEMP/kit.log") close-pass=$(grep -c 'DIAG210 pass' "$RUNNER_TEMP/kit.log") other-fail=$(grep '✘ Test ' "$RUNNER_TEMP/kit.log" | grep -vc 'closing the forwarder refuses')"
+          swiftc -O -o "$RUNNER_TEMP/listener" scripts/diag210/listener.swift
+          timeout 300 "$RUNNER_TEMP/listener" 1000 || echo "exit $?"
+          timeout 300 "$RUNNER_TEMP/listener" 1000 || echo "exit $?"
