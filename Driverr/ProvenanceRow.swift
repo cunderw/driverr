@@ -170,7 +170,8 @@ struct ProvenanceRow: View {
   static let horizontalPadding: CGFloat = 16
   /// Between the glyph and the caption.
   static let glyphGap: CGFloat = 8
-  /// The glyph column at the default text size: wide enough for the widest of the row's glyphs,
-  /// `checkmark.circle.fill`. `ProvenanceCaptionLayoutTests` measures each glyph against it.
-  static let glyphColumnWidth: CGFloat = 12
+  /// The glyph column at the default text size: the width of the widest of the row's glyphs,
+  /// `checkmark.circle.fill` at 14 pt (measured: `doc.text` 12.7, the branch 11).
+  /// `ProvenanceCaptionLayoutTests` measures each glyph against it.
+  static let glyphColumnWidth: CGFloat = 14
 }
