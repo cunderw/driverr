@@ -2,8 +2,9 @@ import DriverrCore
 import SwiftUI
 import UIKit
 
-/// The one caption line at the top of the transcript, saying where the conversation came from.
-/// The raw evidence is a long-press away.
+/// The caption line at the top of the transcript, saying where the conversation came from,
+/// and under it the pane directory's git state when there is one. The raw evidence is a
+/// long-press away.
 ///
 /// **It never presents a guess as a fact.** The matched variant says it guessed from the
 /// pane's directory, the exact variant drops the guess, and a picked file credits the pick.
@@ -14,6 +15,8 @@ import UIKit
 /// Its own type so `HostedProbe` can lay out the row's real modifiers.
 struct ProvenanceRow: View {
   let header: TranscriptHeader
+  /// The pane directory's git state, on a second caption line. `nil` draws no line.
+  var gitStatus: GitStatus? = nil
 
   /// Where a hosted layout test reads the caption's resolved frame and which variant drew.
   ///
@@ -30,6 +33,52 @@ struct ProvenanceRow: View {
   var horizontalInset: CGFloat = ProvenanceRow.horizontalPadding
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      captionLine
+      if let gitStatus {
+        GitStatusLabel(status: gitStatus, glyphGap: Self.glyphGap)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    // Capped at AX1. Above it the fixed-size count takes the row and the caption loses both
+    // the agent's name and the age.
+    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    .padding(.horizontal, horizontalInset)
+    .padding(.top, 8)
+    .padding(.bottom, 4)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    // No material band and no divider: a caption line or two needs no chrome.
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(accessibilityLabel)
+    // The count is this element's value; see `TranscriptHeader.accessibilityValue`.
+    .accessibilityValue(header.accessibilityValue ?? "")
+    .accessibilityRemoveTraits(.isSelected)
+    .accessibilityIdentifier("pane.chat.header")
+    // The session id, directory and filename the caption leaves out, with Copy.
+    .contextMenu {
+      Text(header.detail)
+      // The count's full breakdown. Not copied: Copy is for the evidence naming the file.
+      if let usage = header.contextUsage {
+        Text(usage.breakdown)
+      }
+      Button {
+        UIPasteboard.general.string = header.detail
+      } label: {
+        Label("Copy", systemImage: "doc.on.doc")
+      }
+      .accessibilityIdentifier("pane.chat.header.copy")
+    }
+  }
+
+  /// The caption's sentence, then the git state's, so the branch is heard after where the
+  /// conversation came from.
+  private var accessibilityLabel: String {
+    guard let gitStatus else { return header.accessibilityLabel }
+    return header.accessibilityLabel + ", " + gitStatus.accessibilityLabel
+  }
+
+  /// The glyph, the caption and the context count.
+  private var captionLine: some View {
     HStack(spacing: Self.glyphGap) {
       // Hidden, because `checkmark.circle` adds an implicit "Selected" label and trait, and
       // the row says its own sentence.
@@ -64,34 +113,6 @@ struct ProvenanceRow: View {
           .fixedSize()
           .background(countMeasurement)
       }
-    }
-    // Capped at AX1. Above it the fixed-size count takes the row and the caption loses both
-    // the agent's name and the age.
-    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-    .padding(.horizontal, horizontalInset)
-    .padding(.top, 8)
-    .padding(.bottom, 4)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    // No material band and no divider: one caption line needs no chrome.
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(header.accessibilityLabel)
-    // The count is this element's value; see `TranscriptHeader.accessibilityValue`.
-    .accessibilityValue(header.accessibilityValue ?? "")
-    .accessibilityRemoveTraits(.isSelected)
-    .accessibilityIdentifier("pane.chat.header")
-    // The session id, directory and filename the caption leaves out, with Copy.
-    .contextMenu {
-      Text(header.detail)
-      // The count's full breakdown. Not copied: Copy is for the evidence naming the file.
-      if let usage = header.contextUsage {
-        Text(usage.breakdown)
-      }
-      Button {
-        UIPasteboard.general.string = header.detail
-      } label: {
-        Label("Copy", systemImage: "doc.on.doc")
-      }
-      .accessibilityIdentifier("pane.chat.header.copy")
     }
   }
 

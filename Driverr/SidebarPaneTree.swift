@@ -25,6 +25,8 @@ struct SidebarPaneTree: View {
   /// The stop a pane's transcript ends on, or `nil`. `ContentView` reads it through
   /// `existingModel` only, so drawing a row never fetches a transcript.
   var stop: (Pane) -> AgentStop? = { _ in nil }
+  /// The git state drawn under a pane's subtitle, or `nil` for none.
+  var gitStatus: (Pane) -> GitStatus? = { _ in nil }
   /// Kept polling by every workspace row. The host row holds it too, but a lazy `List`
   /// releases that hold when the host row scrolls off, and the panes below would go stale.
   var session: SessionModel?
@@ -80,7 +82,9 @@ struct SidebarPaneTree: View {
     // herdr's order, as on the host screen, so a status change moves a badge and not a row.
     ForEach(tab.panes) { pane in
       NavigationLink(value: SidebarSelection.pane(hostID: hostID, paneID: pane.id)) {
-        SidebarPaneRow(pane: pane, stop: stop(pane), onTitleFrame: titleFrameReport(for: pane))
+        SidebarPaneRow(
+          pane: pane, stop: stop(pane), gitStatus: gitStatus(pane),
+          onTitleFrame: titleFrameReport(for: pane))
           .padding(.leading, appliedIndent)
       }
       // On the link, as `hosts.row` is, so the row is one element and one selection.
@@ -150,6 +154,7 @@ struct SidebarPaneTree: View {
 struct SidebarPaneRow: View {
   let pane: Pane
   let stop: AgentStop?
+  var gitStatus: GitStatus?
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -174,6 +179,9 @@ struct SidebarPaneRow: View {
               // directory's end drops the agent's name.
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
               .truncationMode(.head)
+          }
+          if let gitStatus {
+            GitStatusLabel(status: gitStatus)
           }
         }
         // The column takes the rest of the row, so its frame is the room the title has.

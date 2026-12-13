@@ -138,6 +138,7 @@ struct HostDetailView: View {
               // The connection's pages, shared with the pane screen, so a row and a chat for
               // the same conversation cost one fetch.
               transcripts: model.transcripts,
+              gitStates: model.gitStates,
               onSelect: { pane in
                 // Only which pane. `TerminalSceneModel` resolves how to open it, because it
                 // must do so again on every switch inside one presentation.

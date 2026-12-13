@@ -178,6 +178,9 @@ struct PaneChatView: View {
   /// Whether this pane's usage-limit reset alert offers Continue, for the stop notice's
   /// opt-in. `nil` draws no control. See `AgentStopRow.continueAtReset`.
   var continueAtReset: Binding<Bool>?
+  /// The pane directory's git state, drawn under the provenance caption. `nil` draws no line,
+  /// as for a sub-agent, whose chat has no provenance row.
+  var gitStatus: GitStatus?
 
   /// VoiceOver focus, moved to the newest turn when the transcript first renders, where a
   /// sighted reader's eye lands anyway.
@@ -527,7 +530,7 @@ struct PaneChatView: View {
             ? nil
             : ChatProvenance(
               agentName: agentName, source: source, session: model.pane.agent?.session,
-              contextUsage: transcript.contextUsage),
+              contextUsage: transcript.contextUsage, gitStatus: gitStatus),
           showsPaging: shown.paging != nil,
           showsActivity: footActivity != nil,
           replyAfter: replyTurnID,
@@ -1156,6 +1159,7 @@ struct PaneChatView: View {
           contextUsage: contextUsage,
           asOf: context.date
         ),
+        gitStatus: gitStatus,
         horizontalInset: 0
       )
     }

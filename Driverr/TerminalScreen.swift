@@ -965,7 +965,10 @@ struct TerminalScreen: View {
             followsSubagents: route == .detailColumn,
             // The stop notice's opt-in for the reset alert's Continue, held per pane by the
             // connection, so it outlives this view.
-            continueAtReset: continueAtReset(forPane: chatModel.pane.id)
+            continueAtReset: continueAtReset(forPane: chatModel.pane.id),
+            // Under the provenance caption. The live pane, because the store reads only agent
+            // panes and the model's copy can be a read behind.
+            gitStatus: scene.currentPane.flatMap { model.gitStates?.status(for: $0) }
           )
           // A readable measure on the detail route, centred by the `ZStack`. Never on the
           // terminal: its width is the remote pane's, and narrowing it would reflow the PTY.

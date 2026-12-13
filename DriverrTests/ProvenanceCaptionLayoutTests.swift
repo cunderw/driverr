@@ -78,13 +78,15 @@ struct ProvenanceCaptionLayoutTests {
 
   /// The caption's and the context count's frames when the row carries a count.
   private func frames(
-    at width: CGFloat, usage: ContextUsage, typeSize: DynamicTypeSize = .large
+    at width: CGFloat, usage: ContextUsage, typeSize: DynamicTypeSize = .large,
+    gitStatus: GitStatus? = nil
   ) -> (caption: Drawn, count: CGRect) {
     var caption = Drawn()
     var count = CGRect.zero
     let window = HostedProbe.window(
       ProvenanceRow(
         header: widestHeader(contextUsage: usage),
+        gitStatus: gitStatus,
         onCaptionFrame: { caption = Drawn(frame: $0, variant: $1) },
         onCountFrame: { count = $0 }
       )
@@ -316,6 +318,31 @@ struct ProvenanceCaptionLayoutTests {
         At \(size) the count is \(larger.count.width) pt and the caption \
         \(larger.caption.frame.width) pt, against \(ax1.count.width) and \
         \(ax1.caption.frame.width) at AX1: the row is not capped.
+        """
+      )
+    }
+  }
+
+  /// The git state is a line of its own, so the longest branch changes nothing on the caption's
+  /// line: not its variant, not its width, not the count beside it.
+  @Test("a long branch on the second line leaves the caption line as it was, at AX1 and AX3")
+  func theGitLineLeavesTheCaptionAlone() {
+    let branch = GitStatus(
+      head: .branch("feat/201-show-the-git-branch-and-state-of-every-agent-pane-in-its-row"),
+      upstream: "origin/feat/201", ahead: 12, behind: 3, hasChanges: true)
+    let width = HostedProbe.phone.width
+    for size in [DynamicTypeSize.large, .accessibility1, .accessibility3] {
+      let without = frames(at: width, usage: Self.widestCount, typeSize: size)
+      let with = frames(at: width, usage: Self.widestCount, typeSize: size, gitStatus: branch)
+      #expect(
+        with.caption.variant == without.caption.variant
+          && abs(with.caption.frame.width - without.caption.frame.width) < 0.5
+          && abs(with.count.minX - without.count.minX) < 0.5,
+        """
+        At \(size) the git line moved the caption line: \(String(describing: with.caption.variant)) \
+        \(with.caption.frame.width) pt, count at \(with.count.minX), against \
+        \(String(describing: without.caption.variant)) \(without.caption.frame.width) pt and \
+        \(without.count.minX) without it.
         """
       )
     }
