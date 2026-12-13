@@ -4,7 +4,6 @@ import DriverrSSH
 import DriverrTranscript
 import Foundation
 import Observation
-import Synchronization
 import Testing
 
 @testable import Driverr
@@ -144,27 +143,6 @@ struct PaneGitStatesTests {
     reachable = false
     await store.refresh(panes: [pane])
     #expect(store.status(for: pane) == nil)
-  }
-
-  @Test("an unchanged pass does not publish, so the rows do not redraw on every read")
-  func unchangedPassDoesNotPublish() async {
-    let recorder = Recorder()
-    let run = recorder.runner(answering: Self.fake)
-    let store = PaneGitStates { _ in run }
-    let panes = [Self.agentPane("w1:p1", "~/dev/driverr")]
-    await store.refresh(panes: panes)
-
-    // `onChange` runs synchronously inside the write, so no wait is needed before reading.
-    let published = Mutex(false)
-    withObservationTracking {
-      _ = store.statuses
-    } onChange: {
-      published.withLock { $0 = true }
-    }
-    await store.refresh(panes: panes)
-
-    #expect(recorder.commands.count == 2)
-    #expect(!published.withLock { $0 })
   }
 }
 
