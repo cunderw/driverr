@@ -128,19 +128,25 @@ struct PaneGitStatesTests {
     #expect(store.statuses.keys.map(\.directory) == ["~/dev/tower"])
   }
 
+  /// Whether the runner lookup finds a link. A class, so the closure reads the current value.
+  @MainActor
+  final class Reachable {
+    var isOn = true
+  }
+
   @Test("a directory that fails, or has no runner, shows nothing, and a pass keeps nothing stale")
   func failuresAreNil() async {
     let recorder = Recorder()
     let run = recorder.runner(answering: Self.fake)
-    var reachable = true
-    let store = PaneGitStates { _ in reachable ? run : nil }
+    let reachable = Reachable()
+    let store = PaneGitStates { _ in reachable.isOn ? run : nil }
     let pane = Self.agentPane("w1:p1", "~/dev/driverr")
 
     await store.refresh(panes: [pane, Self.agentPane("w1:p2", "~/wiki")])
     #expect(store.status(for: pane) == Self.repository)
     #expect(store.status(for: Self.agentPane("w1:p2", "~/wiki")) == nil)
 
-    reachable = false
+    reachable.isOn = false
     await store.refresh(panes: [pane])
     #expect(store.status(for: pane) == nil)
   }
