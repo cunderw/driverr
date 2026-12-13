@@ -143,7 +143,7 @@ struct PortForwardTests {
       await forwarder.close()
       #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
       try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
-      let neighbour = try await TCPTarget.start(.greetAndClose(""), port: forwarder.localPort)
+      let neighbour = try await TCPTarget.startWhenFree(.greetAndClose(""), port: forwarder.localPort)
       try await expectRefusesNewClients(forwarder, server: server)
       await neighbour.stop()
     }
@@ -423,6 +423,21 @@ private final class TCPTarget: Sendable {
       }
       .bind(host: "127.0.0.1", port: port).get()
     return TCPTarget(port: channel.localAddress!.port!, channel: channel)
+  }
+
+  /// Binds `port` once it is free. A spawn in flight can hold a just-closed listener's port
+  /// for a moment (issue #210), and the bind fails with "Address already in use" until then.
+  /// Retries for five seconds, then throws the last error.
+  static func startWhenFree(_ behaviour: Behaviour, port: Int) async throws -> TCPTarget {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while true {
+      do {
+        return try await start(behaviour, port: port)
+      } catch {
+        if ContinuousClock.now >= deadline { throw error }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+    }
   }
 
   /// A port that was free a moment ago and has nothing listening on it now.
