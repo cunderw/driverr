@@ -525,14 +525,12 @@ private func explain210(_ probe: TCPClient, port: Int, checkStarted: UInt64) asy
   Diag210.emit("FAIL client \(probe.addresses)")
   let raw = await offPool { rawConnect(port) }
   Diag210.emit("FAIL raw-connect \(raw)")
-  let lsof = await offPool { run210("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)"]) }
-  for line in lsof.split(separator: "\n") { Diag210.emit("FAIL lsof \(line)") }
-  let netstat = await offPool { run210("/usr/sbin/netstat", ["-anv", "-p", "tcp"]) }
-  let netstatLines = netstat.split(separator: "\n")
-  Diag210.emit("FAIL netstat lines=\(netstatLines.count) \(netstatLines.last ?? "")")
-  for line in netstatLines where line.contains(".\(port) ") {
-    Diag210.emit("FAIL netstat \(line)")
-  }
+  // `sudo -n` on the hosted runner sees every user's sockets; plain lsof sees only ours.
+  let lsof = await offPool { run210("/usr/bin/sudo", ["-n", "/usr/sbin/lsof", "-nP", "-iTCP:\(port)"]) }
+  for line in lsof.split(separator: "\n") { Diag210.emit("FAIL sudo-lsof \(line)") }
+  let ownLsof = await offPool { run210("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)"]) }
+  for line in ownLsof.split(separator: "\n") { Diag210.emit("FAIL lsof \(line)") }
+  // No netstat: inside the test process it lists no inet sockets (measured 2026-12-13).
   // Writes, then reads what comes back for up to a second: an SSH banner, an echo, or a close.
   try? await probe.write("DIAG210\n")
   let first: String

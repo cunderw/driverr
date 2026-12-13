@@ -1,5 +1,6 @@
-# DIAGNOSTIC for #210, never merged. Samples the PortForwardTests close check on the hosted
-# runner: one full kit run on a fresh VM, then the DriverrSSHTests target in a loop.
+# DIAGNOSTIC for #210, never merged. Each leg is one fresh VM running the kit exactly as the
+# normal Tests job does. Half the legs run main's code, half run the code of failing run
+# 48915250676 (merge commit 0e064e9), each with the same diagnostics on top.
 name: Tests
 
 on:
@@ -18,48 +19,36 @@ defaults:
     shell: bash
 
 jobs:
-  diag:
-    name: DIAG210 leg ${{ matrix.leg }}
+  kit:
+    name: DIAG210 ${{ matrix.code }} leg ${{ matrix.leg }}
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        leg: [1, 2, 3]
+        code: [main, old]
+        leg: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.code == 'old' && 'diag/210-hosted-old' || github.event.pull_request.head.sha }}
+
+      - name: Port allocation settings and listeners
+        run: |
+          git log --oneline -1
+          sysctl hw.ncpu net.inet.tcp.randomize_ports net.inet.ip.portrange.first \
+            net.inet.ip.portrange.last || true
+          sudo -n lsof -nP -iTCP -sTCP:LISTEN || true
 
       - name: Metal toolchain
         run: xcodebuild -downloadComponent MetalToolchain
 
-      - name: Port allocation settings
-        run: |
-          sw_vers
-          sysctl hw.ncpu hw.activecpu net.inet.tcp.randomize_ports \
-            net.inet.ip.portrange.first net.inet.ip.portrange.last \
-            net.inet.ip.portrange.hifirst net.inet.ip.portrange.hilast || true
+      - name: swift test
+        continue-on-error: true
+        run: swift test --package-path DriverrKit 2>&1 | tee "$RUNNER_TEMP/kit.log"
 
-      - name: Build tests
-        run: swift build --build-tests --package-path DriverrKit 2>&1 | tail -n 5
-
-      - name: Sample
+      - name: Summary
+        if: always()
         run: |
-          set +e +o pipefail
-          dir="$RUNNER_TEMP/diag"
-          mkdir -p "$dir"
-          show() { grep -E 'DIAG210|✘|Test run with' "$dir/$1.log" | sed "s/^/[$1] /"; }
-          swift test --skip-build --package-path DriverrKit >"$dir/full-0.log" 2>&1
-          show full-0
-          start=$SECONDS
-          i=0
-          while [ "$i" -lt 200 ] && [ $((SECONDS - start)) -lt 1500 ]; do
-            i=$((i + 1))
-            swift test --skip-build --package-path DriverrKit --filter DriverrSSHTests \
-              >"$dir/ssh-$i.log" 2>&1
-            show "ssh-$i"
-          done
-          echo "SUMMARY leg=${{ matrix.leg }} ssh-iterations=$i seconds=$((SECONDS - start))"
-          echo "SUMMARY pass-lines=$(cat "$dir"/*.log | grep -c 'DIAG210 pass')"
-          echo "SUMMARY fail-lines=$(cat "$dir"/*.log | grep -c 'DIAG210 FAIL port=')"
-          echo "SUMMARY full-0 fail=$(grep -c 'DIAG210 FAIL port=' "$dir/full-0.log")"
-          echo "SUMMARY other-failures=$(cat "$dir"/*.log | grep '✘ Test ' | grep -vc 'closing the forwarder refuses')"
+          grep -E 'DIAG210|✘|Test run with' "$RUNNER_TEMP/kit.log" | cut -c1-400 || true
+          echo "SUMMARY code=${{ matrix.code }} leg=${{ matrix.leg }} close-fail=$(grep -c 'DIAG210 FAIL port=' "$RUNNER_TEMP/kit.log") close-pass=$(grep -c 'DIAG210 pass' "$RUNNER_TEMP/kit.log") other-fail=$(grep '✘ Test ' "$RUNNER_TEMP/kit.log" | grep -vc 'closing the forwarder refuses')"
