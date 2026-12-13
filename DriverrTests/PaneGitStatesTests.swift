@@ -1,6 +1,10 @@
 import DriverrCore
+import DriverrHerdr
+import DriverrSSH
+import DriverrTranscript
 import Foundation
 import Observation
+import Synchronization
 import Testing
 
 @testable import Driverr
@@ -150,16 +154,17 @@ struct PaneGitStatesTests {
     let panes = [Self.agentPane("w1:p1", "~/dev/driverr")]
     await store.refresh(panes: panes)
 
-    var published = false
+    // `onChange` runs synchronously inside the write, so no wait is needed before reading.
+    let published = Mutex(false)
     withObservationTracking {
       _ = store.statuses
     } onChange: {
-      published = true
+      published.withLock { $0 = true }
     }
     await store.refresh(panes: panes)
 
     #expect(recorder.commands.count == 2)
-    #expect(!published)
+    #expect(!published.withLock { $0 })
   }
 }
 
