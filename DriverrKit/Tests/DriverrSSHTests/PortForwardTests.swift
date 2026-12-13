@@ -119,13 +119,52 @@ struct PortForwardTests {
       await forwarder.close()
       #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
       try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
-      await #expect(throws: (any Error).self) {
-        _ = try await TCPClient.connect(port: forwarder.localPort)
-      }
+      try await expectRefusesNewClients(forwarder, server: server)
       // Twice is harmless.
       await forwarder.close()
     }
     await target.stop()
+  }
+
+  /// Issue #210. "Refuses new clients" is read off the forwarder, not off whether a connect
+  /// to its old port fails. On the hosted runner such a connect succeeded with the forwarder
+  /// closed: a process spawn in flight elsewhere in the test process held the closed
+  /// listener for a moment (inferred; issue #210 has the measurements). The stand-in here
+  /// takes the connect and ends it, which makes that outcome certain.
+  @Test("a closed forwarder still reads as closed when something else listens on its old port")
+  func closeIsCheckedOnTheForwarderNotThePort() async throws {
+    let target = try await TCPTarget.start(.echo)
+    try await withForwardingServer { server, transport in
+      let forwarder = try await PortForwarder.open(port: target.port, over: transport)
+      let client = try await TCPClient.connect(port: forwarder.localPort)
+      try await client.write("hold")
+      #expect(try await within(.seconds(5)) { try await client.read(count: 4) } == "hold")
+
+      await forwarder.close()
+      #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
+      try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
+      let neighbour = try await TCPTarget.startWhenFree(.greetAndClose(""), port: forwarder.localPort)
+      try await expectRefusesNewClients(forwarder, server: server)
+      await neighbour.stop()
+    }
+    await target.stop()
+  }
+
+  /// After `close()`, the forwarder takes no new client: it accepts nothing and opens no
+  /// forwarded channel. A connect to its old port may still succeed (see
+  /// `closeIsCheckedOnTheForwarderNotThePort`). A forwarder that took that client would hold
+  /// it open, so the probe's end is the signal to read the counts.
+  private func expectRefusesNewClients(
+    _ forwarder: PortForwarder, server: EmbeddedSSHServer
+  ) async throws {
+    let accepted = forwarder.acceptCount
+    let opened = server.forwards.opened
+    if let probe = try? await TCPClient.connect(port: forwarder.localPort) {
+      _ = try await within(.seconds(5)) { try await probe.readToEnd() }
+      await probe.close()
+    }
+    #expect(forwarder.acceptCount == accepted)
+    #expect(server.forwards.opened == opened)
   }
 
   @Test("a disconnect ends a live client with a close")
@@ -373,7 +412,8 @@ private final class TCPTarget: Sendable {
     self.channel = channel
   }
 
-  static func start(_ behaviour: Behaviour) async throws -> TCPTarget {
+  /// `port` 0 lets the system pick, as every forward target here does.
+  static func start(_ behaviour: Behaviour, port: Int = 0) async throws -> TCPTarget {
     let channel = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
       .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
       .childChannelInitializer { child in
@@ -381,8 +421,23 @@ private final class TCPTarget: Sendable {
           try child.pipeline.syncOperations.addHandler(TargetHandler(behaviour: behaviour))
         }
       }
-      .bind(host: "127.0.0.1", port: 0).get()
+      .bind(host: "127.0.0.1", port: port).get()
     return TCPTarget(port: channel.localAddress!.port!, channel: channel)
+  }
+
+  /// Binds `port` once it is free. A spawn in flight can hold a just-closed listener's port
+  /// for a moment (issue #210), and the bind fails with "Address already in use" until then.
+  /// Retries only that error, for five seconds, then throws it. Any other error throws at once.
+  static func startWhenFree(_ behaviour: Behaviour, port: Int) async throws -> TCPTarget {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while true {
+      do {
+        return try await start(behaviour, port: port)
+      } catch let error as IOError where error.errnoCode == EADDRINUSE {
+        if ContinuousClock.now >= deadline { throw error }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+    }
   }
 
   /// A port that was free a moment ago and has nothing listening on it now.
