@@ -31,5 +31,5 @@ jobs:
       - name: Listener experiment
         run: |
           swiftc -O -o "$RUNNER_TEMP/listener" scripts/diag210/listener.swift
-          timeout 300 "$RUNNER_TEMP/listener" 1000 || echo "exit $?"
-          timeout 300 "$RUNNER_TEMP/listener" 1000 || echo "exit $?"
+          "$RUNNER_TEMP/listener" 1000
+          "$RUNNER_TEMP/listener" 1000
