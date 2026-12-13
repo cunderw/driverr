@@ -44,6 +44,10 @@ public final class PortForwarder: Sendable {
     self.failureSignal = failureSignal
   }
 
+  /// Every connection the listener accepted, including one it refused after `close()`.
+  /// Tests read it to check that a closed forwarder took no client (issue #210).
+  var acceptCount: Int { state.acceptCount }
+
   /// The address a client on the phone uses.
   public var localURL: URL {
     URL(string: "http://127.0.0.1:\(localPort)/")!
@@ -249,15 +253,18 @@ private final class OpenRace: @unchecked Sendable {
 private final class ForwarderState: @unchecked Sendable {
   private let lock = NSLock()
   private var closed = false
+  private var accepts = 0
   private var connections: [ObjectIdentifier: any Channel] = [:]
   private var relays: [ObjectIdentifier: Task<Void, Never>] = [:]
   private var forwarded: [ObjectIdentifier: any ForwardedChannel] = [:]
 
   var isClosed: Bool { lock.withLock { closed } }
+  var acceptCount: Int { lock.withLock { accepts } }
 
   /// Records an accepted connection and starts its relay, or answers `false` once closed.
   func accept(_ child: any Channel, start: () -> Task<Void, Never>) -> Bool {
     lock.withLock {
+      accepts += 1
       guard !closed else { return false }
       let id = ObjectIdentifier(child)
       connections[id] = child

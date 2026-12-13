@@ -119,17 +119,18 @@ struct PortForwardTests {
       await forwarder.close()
       #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
       try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
-      await expectRefusesNewClients(forwarder, server: server)
+      try await expectRefusesNewClients(forwarder, server: server)
       // Twice is harmless.
       await forwarder.close()
     }
     await target.stop()
   }
 
-  /// Issue #210. "Refuses new clients" must be read off the forwarder, not off whether a
-  /// connect to its old port fails. A connect there can succeed for reasons outside the
-  /// forwarder. The stand-in listener is one such reason, made certain. It does not claim to
-  /// be the hosted failure's cause, which is not established.
+  /// Issue #210. "Refuses new clients" is read off the forwarder, not off whether a connect
+  /// to its old port fails. On the hosted runner such a connect succeeded with the forwarder
+  /// closed: a process spawn in flight elsewhere in the test process held the closed
+  /// listener for a moment (inferred; issue #210 has the measurements). The stand-in here
+  /// takes the connect and ends it, which makes that outcome certain.
   @Test("a closed forwarder still reads as closed when something else listens on its old port")
   func closeIsCheckedOnTheForwarderNotThePort() async throws {
     let target = try await TCPTarget.start(.echo)
@@ -142,20 +143,28 @@ struct PortForwardTests {
       await forwarder.close()
       #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
       try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
-      let neighbour = try await TCPTarget.start(.echo, port: forwarder.localPort)
-      await expectRefusesNewClients(forwarder, server: server)
+      let neighbour = try await TCPTarget.start(.greetAndClose(""), port: forwarder.localPort)
+      try await expectRefusesNewClients(forwarder, server: server)
       await neighbour.stop()
     }
     await target.stop()
   }
 
-  /// After `close()`, the forwarder takes no new client.
+  /// After `close()`, the forwarder takes no new client: it accepts nothing and opens no
+  /// forwarded channel. A connect to its old port may still succeed (see
+  /// `closeIsCheckedOnTheForwarderNotThePort`). A forwarder that took that client would hold
+  /// it open, so the probe's end is the signal to read the counts.
   private func expectRefusesNewClients(
     _ forwarder: PortForwarder, server: EmbeddedSSHServer
-  ) async {
-    await #expect(throws: (any Error).self) {
-      _ = try await TCPClient.connect(port: forwarder.localPort)
+  ) async throws {
+    let accepted = forwarder.acceptCount
+    let opened = server.forwards.opened
+    if let probe = try? await TCPClient.connect(port: forwarder.localPort) {
+      _ = try await within(.seconds(5)) { try await probe.readToEnd() }
+      await probe.close()
     }
+    #expect(forwarder.acceptCount == accepted)
+    #expect(server.forwards.opened == opened)
   }
 
   @Test("a disconnect ends a live client with a close")
