@@ -119,8 +119,15 @@ struct PortForwardTests {
       await forwarder.close()
       #expect(try await within(.seconds(5)) { try await client.readToEnd() } == "")
       try await waitUntil("every forwarded channel closed") { server.forwards.live == 0 }
-      await #expect(throws: (any Error).self) {
-        _ = try await TCPClient.connect(port: forwarder.localPort)
+      // DIAGNOSTIC #210: the same check as `#expect(throws:)`, explained when it fails.
+      let port = forwarder.localPort
+      let before = Diag210.now
+      do {
+        let probe = try await TCPClient.connect(port: port)
+        Issue.record("DIAG210 a connect to the closed forwarder's port \(port) succeeded")
+        await explain210(probe, port: port, checkStarted: before)
+      } catch {
+        Diag210.emit("pass port=\(port) error=\(error)")
       }
       // Twice is harmless.
       await forwarder.close()
@@ -382,6 +389,7 @@ private final class TCPTarget: Sendable {
         }
       }
       .bind(host: "127.0.0.1", port: 0).get()
+    Diag210.record("tcp-target", channel.localAddress!.port!, "bind")
     return TCPTarget(port: channel.localAddress!.port!, channel: channel)
   }
 
@@ -394,6 +402,7 @@ private final class TCPTarget: Sendable {
 
   func stop() async {
     try? await channel.close().get()
+    Diag210.record("tcp-target", port, "close")
   }
 }
 
@@ -445,7 +454,14 @@ private final class TCPClient: @unchecked Sendable {
         }
       }
       .connect(host: "127.0.0.1", port: port).get()
+    Diag210.record(
+      "tcp-client", channel.localAddress?.port ?? -1, "connect", detail: "to=\(port)")
     return TCPClient(channel: channel, received: received)
+  }
+
+  /// DIAGNOSTIC #210.
+  var addresses: String {
+    "local=\(channel.localAddress.map { "\($0)" } ?? "nil") remote=\(channel.remoteAddress.map { "\($0)" } ?? "nil") active=\(channel.isActive)"
   }
 
   func write(_ text: String) async throws {
@@ -497,4 +513,103 @@ private final class ClientReadHandler: ChannelInboundHandler {
     sink.finish()
     context.close(promise: nil)
   }
+}
+
+// MARK: - DIAGNOSTIC #210, never merged
+
+/// Says who answered a connect to the closed forwarder's port: the forwarder itself, another
+/// listener in this process, a child process, or nothing that stays.
+private func explain210(_ probe: TCPClient, port: Int, checkStarted: UInt64) async {
+  let failedAt = Diag210.now
+  Diag210.emit("FAIL port=\(port) connect-took-us=\((failedAt - checkStarted) / 1000)")
+  Diag210.emit("FAIL client \(probe.addresses)")
+  let raw = await offPool { rawConnect(port) }
+  Diag210.emit("FAIL raw-connect \(raw)")
+  let lsof = await offPool { run210("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)"]) }
+  for line in lsof.split(separator: "\n") { Diag210.emit("FAIL lsof \(line)") }
+  let netstat = await offPool { run210("/usr/sbin/netstat", ["-anv", "-p", "tcp"]) }
+  let netstatLines = netstat.split(separator: "\n")
+  Diag210.emit("FAIL netstat lines=\(netstatLines.count) \(netstatLines.last ?? "")")
+  for line in netstatLines where line.contains(".\(port) ") {
+    Diag210.emit("FAIL netstat \(line)")
+  }
+  // Writes, then reads what comes back for up to a second: an SSH banner, an echo, or a close.
+  try? await probe.write("DIAG210\n")
+  let first: String
+  do {
+    first = try await within(.seconds(1)) { try await probe.read(count: 1) }.debugDescription
+  } catch {
+    first = "nothing within 1 s"
+  }
+  let rest: String
+  do {
+    rest = try await within(.milliseconds(500)) { try await probe.readToEnd() }.debugDescription
+      + " then closed"
+  } catch {
+    rest = "still open after 0.5 s"
+  }
+  let answer = "first=\(first) rest=\(rest)"
+  Diag210.emit("FAIL answer \(answer) after: \(probe.addresses)")
+  let entries = Diag210.snapshot()
+  for entry in entries where entry.port == port {
+    Diag210.emit(
+      "FAIL registry t-fail-ms=\(Int64(entry.nanos) - Int64(failedAt) < 0 ? "-" : "+")\(abs(Int64(entry.nanos) - Int64(failedAt)) / 1_000_000) \(entry.owner) \(entry.port) \(entry.event) \(entry.detail)"
+    )
+  }
+  for entry in entries where entry.event == "rejected-accept" {
+    Diag210.emit("FAIL rejected-accept local=\(entry.port) \(entry.detail)")
+  }
+  let binds = entries.filter { $0.event == "bind" || $0.event == "connect" }
+    .map { "\($0.owner.prefix(3)):\($0.port)" }
+  Diag210.emit("FAIL port-sequence \(binds.joined(separator: " "))")
+  await probe.close()
+}
+
+private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+  await withCheckedContinuation { continuation in
+    DispatchQueue.global().async { continuation.resume(returning: work()) }
+  }
+}
+
+/// A blocking `connect(2)` to 127.0.0.1:`port`, with its errno and the source port.
+private func rawConnect(_ port: Int) -> String {
+  let fd = socket(AF_INET, SOCK_STREAM, 0)
+  guard fd >= 0 else { return "socket errno=\(errno)" }
+  defer { close(fd) }
+  var address = sockaddr_in()
+  address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+  address.sin_family = sa_family_t(AF_INET)
+  address.sin_port = in_port_t(UInt16(port).bigEndian)
+  address.sin_addr.s_addr = inet_addr("127.0.0.1")
+  let result = withUnsafePointer(to: &address) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+      connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+    }
+  }
+  if result != 0 { return "refused? errno=\(errno)" }
+  var local = sockaddr_in()
+  var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+  _ = withUnsafeMutablePointer(to: &local) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+  }
+  var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+  var buffer = [UInt8](repeating: 0, count: 64)
+  let count = recv(fd, &buffer, buffer.count, 0)
+  let readErrno = errno
+  let text = count > 0 ? String(decoding: buffer[0..<count], as: UTF8.self).debugDescription : ""
+  return "CONNECTED from=\(UInt16(bigEndian: local.sin_port)) recv=\(count) errno=\(count < 0 ? readErrno : 0) \(text)"
+}
+
+private func run210(_ path: String, _ arguments: [String]) -> String {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: path)
+  process.arguments = arguments
+  let pipe = Pipe()
+  process.standardOutput = pipe
+  process.standardError = pipe
+  do { try process.run() } catch { return "could not run \(path): \(error)" }
+  let data = pipe.fileHandleForReading.readDataToEndOfFile()
+  process.waitUntilExit()
+  return String(decoding: data, as: UTF8.self) + " [exit \(process.terminationStatus)]"
 }

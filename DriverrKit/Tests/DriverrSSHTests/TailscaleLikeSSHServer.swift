@@ -1,4 +1,5 @@
 import Foundation
+@testable import DriverrSSH
 import NIOCore
 import NIOPosix
 // `@testable` for one thing only: `NIOSSHHandler.writeFromChildChannel`, the sole way to send
@@ -94,6 +95,7 @@ final class TailscaleLikeSSHServer: @unchecked Sendable {
       throw EmbeddedServerError.noPort
     }
     port = boundPort
+    Diag210.record("tailscale-like", boundPort, "bind")
   }
 
   /// Ends the request a `.denyLater` policy holds. Call it after the client has the banner.
@@ -142,6 +144,7 @@ final class TailscaleLikeSSHServer: @unchecked Sendable {
   func stop() async {
     await endCheck()
     try? await channel.close().get()
+    Diag210.record("tailscale-like", port, "close")
     try? await group.shutdownGracefully()
   }
 }

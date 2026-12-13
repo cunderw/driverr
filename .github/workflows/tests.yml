@@ -1,11 +1,5 @@
-# The kit tier on every pull request. CONTRIBUTING.md, "Tests, and where they belong",
-# says what each tier covers.
-#
-# `DriverrTests` and the UI tier run nowhere hosted. A simulator run on a hosted runner
-# took too long to wait for, and `DriverrTests` failed there on time limits unrelated to
-# the commit. A pull request still says which of those its author ran.
-#
-# A pull request from a fork runs this with a read-only token and no secrets.
+# DIAGNOSTIC for #210, never merged. Samples the PortForwardTests close check on the hosted
+# runner: one full kit run on a fresh VM, then the DriverrSSHTests target in a loop.
 name: Tests
 
 on:
@@ -21,28 +15,51 @@ concurrency:
 
 defaults:
   run:
-    # Names bash so every step runs with `-o pipefail`. Without it a failing xcodebuild
-    # piped into `tee` reports the pipe's status, which is tee's.
     shell: bash
 
 jobs:
-  kit:
-    name: DriverrKit
+  diag:
+    name: DIAG210 leg ${{ matrix.leg }}
     runs-on: xcode-27
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
 
       - name: Metal toolchain
         run: xcodebuild -downloadComponent MetalToolchain
 
-      - name: swift test
-        run: swift test --package-path DriverrKit 2>&1 | tee "$RUNNER_TEMP/kit.log"
+      - name: Port allocation settings
+        run: |
+          sw_vers
+          sysctl hw.ncpu hw.activecpu net.inet.tcp.randomize_ports \
+            net.inet.ip.portrange.first net.inet.ip.portrange.last \
+            net.inet.ip.portrange.hifirst net.inet.ip.portrange.hilast || true
 
-      # A run that executed nothing also exits 0.
-      - name: Check that tests ran
-        run: grep -E 'Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed' "$RUNNER_TEMP/kit.log"
+      - name: Build tests
+        run: swift build --build-tests --package-path DriverrKit 2>&1 | tail -n 5
 
-      - name: Report warnings
-        if: always()
-        run: scripts/ci-warnings.sh "$RUNNER_TEMP/kit.log"
+      - name: Sample
+        run: |
+          set +e +o pipefail
+          dir="$RUNNER_TEMP/diag"
+          mkdir -p "$dir"
+          show() { grep -E 'DIAG210|✘|Test run with' "$dir/$1.log" | sed "s/^/[$1] /"; }
+          swift test --skip-build --package-path DriverrKit >"$dir/full-0.log" 2>&1
+          show full-0
+          start=$SECONDS
+          i=0
+          while [ "$i" -lt 200 ] && [ $((SECONDS - start)) -lt 1500 ]; do
+            i=$((i + 1))
+            swift test --skip-build --package-path DriverrKit --filter DriverrSSHTests \
+              >"$dir/ssh-$i.log" 2>&1
+            show "ssh-$i"
+          done
+          echo "SUMMARY leg=${{ matrix.leg }} ssh-iterations=$i seconds=$((SECONDS - start))"
+          echo "SUMMARY pass-lines=$(cat "$dir"/*.log | grep -c 'DIAG210 pass')"
+          echo "SUMMARY fail-lines=$(cat "$dir"/*.log | grep -c 'DIAG210 FAIL port=')"
+          echo "SUMMARY full-0 fail=$(grep -c 'DIAG210 FAIL port=' "$dir/full-0.log")"
+          echo "SUMMARY other-failures=$(cat "$dir"/*.log | grep '✘ Test ' | grep -vc 'closing the forwarder refuses')"

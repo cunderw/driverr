@@ -78,6 +78,10 @@ public final class PortForwarder: Sendable {
                 failures: failureSignal)
             }
           }
+          Diag210.record(
+            "forwarder", child.localAddress?.port ?? -1,
+            accepted ? "accept" : "rejected-accept",
+            detail: "remote=\(child.remoteAddress?.port ?? -1)")
           if !accepted { child.close(promise: nil) }
         }
       }
@@ -94,6 +98,7 @@ public final class PortForwarder: Sendable {
       failureSignal.finish()
       throw AppError.channelFailed(reason: "Driverr could not open a local port for the preview.")
     }
+    Diag210.record("forwarder", localPort, "bind")
     return PortForwarder(
       remotePort: port,
       localPort: localPort,
@@ -110,7 +115,13 @@ public final class PortForwarder: Sendable {
   /// being open.
   public func close() async {
     let open = state.close()
-    try? await server.close().get()
+    Diag210.record("forwarder", localPort, "close-start")
+    do {
+      try await server.close().get()
+      Diag210.record("forwarder", localPort, "listener-closed", detail: "active=\(server.isActive)")
+    } catch {
+      Diag210.record("forwarder", localPort, "listener-close-error", detail: "\(error)")
+    }
     for child in open.connections { child.close(promise: nil) }
     for relay in open.relays { relay.cancel() }
     for forwarded in open.forwarded { await forwarded.close() }
@@ -319,5 +330,37 @@ private final class LocalConnectionHandler: ChannelInboundHandler {
   func errorCaught(context: ChannelHandlerContext, error: any Error) {
     sink.finish()
     context.close(promise: nil)
+  }
+}
+
+/// DIAGNOSTIC for #210, never merged. A process-wide record of every port the SSH tests and
+/// the forwarder bind, accept on and close, with a monotonic time, so a failing sample can say
+/// who held the forwarder's old port.
+enum Diag210 {
+  struct Entry: Sendable {
+    let nanos: UInt64
+    let owner: String
+    let port: Int
+    let event: String
+    let detail: String
+  }
+
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var entries: [Entry] = []
+
+  static func record(_ owner: String, _ port: Int, _ event: String, detail: String = "") {
+    let entry = Entry(
+      nanos: DispatchTime.now().uptimeNanoseconds, owner: owner, port: port, event: event,
+      detail: detail)
+    lock.withLock { entries.append(entry) }
+  }
+
+  static func snapshot() -> [Entry] { lock.withLock { entries } }
+
+  static var now: UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+  /// One line on standard error, unbuffered, so it lands in the CI log beside the test output.
+  static func emit(_ line: String) {
+    FileHandle.standardError.write(Data("DIAG210 \(line)\n".utf8))
   }
 }

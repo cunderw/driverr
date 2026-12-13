@@ -1,4 +1,5 @@
 import Foundation
+@testable import DriverrSSH
 import NIOCore
 import NIOPosix
 import NIOSSH
@@ -121,6 +122,7 @@ final class EmbeddedSSHServer: @unchecked Sendable {
       throw EmbeddedServerError.noPort
     }
     port = boundPort
+    Diag210.record("embedded-ssh", boundPort, "bind")
   }
 
   /// Tears the server down, and awaits it rather than blocking.
@@ -139,6 +141,7 @@ final class EmbeddedSSHServer: @unchecked Sendable {
       try? await Task.sleep(for: .milliseconds(10))
     }
     try? await channel.close().get()
+    Diag210.record("embedded-ssh", port, "close")
     try? await group.shutdownGracefully()
   }
 
