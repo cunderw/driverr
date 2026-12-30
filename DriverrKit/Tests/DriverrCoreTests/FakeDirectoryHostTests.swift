@@ -38,7 +38,7 @@ struct FakeDirectoryHostTests {
     let commands = await sent.commands
     #expect(commands == [DirectoryListing.command(for: "~/dev")])
     // One `sh -c`, not two: the command wraps itself, and the runner must not.
-    #expect(commands.first?.hasPrefix("sh -c 'cd -- ") == true)
+    #expect(commands.first.flatMap(LoginShell.script(of:))?.hasPrefix("cd -- ") == true)
   }
 
   @Test("home, a home-relative path and an absolute path each list their folder")

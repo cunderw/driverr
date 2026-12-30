@@ -3067,15 +3067,13 @@ struct AppEnvironment {
   /// The store tour's frame is `demoTranscript` instead, because a pane's terminal shows this
   /// frame and not the PTY greeting, and one line naming a terminal is not store art.
   static func bridgeFrame(for command: String, isDemo: Bool = isDemoTranscript) -> Data {
-    let words = command.split(separator: " ")
+    let words = (LoginShell.script(of: command) ?? command).split(separator: " ")
     let terminalID =
       words
       .drop { $0 != "control" && $0 != "observe" }
       .dropFirst()
       .first
-      // The app sends the command as one `sh -c` word, so a quote around the id arrives as
-      // `'\''`. Trims backslashes as well as quotes. See `LoginShell`.
-      .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'\\")) } ?? "unknown"
+      .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'")) } ?? "unknown"
     let payload = isDemo ? demoTranscript : "herdr pane \(terminalID)\r\n"
     let encoded = Data(payload.utf8).base64EncodedString()
     let record = """

@@ -54,7 +54,7 @@ public actor FakeHookHost {
       let checksum = POSIXChecksum(of: text.utf8)
       return CommandResult(standardOutput: "present \(checksum.text)\n" + text, standardError: "", exitStatus: 0)
     }
-    guard let script = Self.script(of: command), let write = Self.write(in: script) else {
+    guard let script = LoginShell.script(of: command), let write = Self.write(in: script) else {
       return CommandResult(standardOutput: "", standardError: "sh: not found\n", exitStatus: 127)
     }
     if let change = changeBeforeWrite {
@@ -75,15 +75,6 @@ public actor FakeHookHost {
 
   private func exit(_ status: Int) -> CommandResult {
     CommandResult(standardOutput: "", standardError: "", exitStatus: status)
-  }
-
-  /// The script inside `sh -c '…'`, with `HookInstallCommands.loginShellQuoted` undone.
-  static func script(of command: String) -> String? {
-    let prefix = "sh -c '"
-    guard command.hasPrefix(prefix), command.hasSuffix("'") else { return nil }
-    let quoted = command.dropFirst(prefix.count).dropLast()
-    return quoted.replacingOccurrences(of: #"'\''"#, with: "'")
-      .replacingOccurrences(of: #"'\\'"#, with: "\\")
   }
 
   /// The checksum the write expects, the one it writes, and how many bytes of its standard

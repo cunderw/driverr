@@ -30,7 +30,7 @@ struct DemoBridgeFrameTests {
   }
 
   /// `ConnectionModel` opens each bridge through `LoginShell.posix`, so the id's quotes reach
-  /// the fake as `'\''`.
+  /// the fake escaped.
   @Test("The command as the app sends it, through sh -c, still names the terminal")
   func theWrappedCommandNamesTheTerminal() throws {
     let wrapped = LoginShell.posix(command)

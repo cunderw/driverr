@@ -155,7 +155,7 @@ struct ClaudeRecordFilesTests {
     let second = #"printf '\n%s\n' '__DRIVERR_RECORD__ 22'; "#
       + #"cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/sessions/22.json 2>/dev/null"#
     // The login shell may be fish, which cannot read `${…:-…}`, so the script goes to `sh`.
-    #expect(command == "sh -c " + HookInstallCommands.loginShellQuoted(first + second))
+    #expect(command == LoginShell.posix(first + second))
   }
 
   /// A real `/bin/sh`, so the `:-` default and the quoting are what a host's shell makes of

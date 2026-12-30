@@ -14,10 +14,9 @@ struct GitStatusTests {
 
   /// The command the exec channel hands the login shell, for a `cd` argument already quoted.
   private static func expected(_ cdArgument: String) -> String {
-    "sh -c "
-      + HookInstallCommands.loginShellQuoted(
-        "cd -- \(cdArgument) >/dev/null && printf '\\n%s\\n' \(marker) && "
-          + "git --no-optional-locks status --porcelain=v2 --branch")
+    LoginShell.posix(
+      "cd -- \(cdArgument) >/dev/null && printf '\\n%s\\n' \(marker) && "
+        + "git --no-optional-locks status --porcelain=v2 --branch")
   }
 
   /// What the command prints on success: a line break, the marker, then git's output.

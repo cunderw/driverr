@@ -75,7 +75,7 @@ public enum AuthorizedKeyInstallCommands {
       "if command -v restorecon >/dev/null 2>&1; then { [ -z \"$md\" ] || restorecon \"$d\"; [ -z \"$mf\" ] || restorecon \"$f\"; } 2>/dev/null; fi",
       "echo \(installedOutput)",
     ]
-    return "sh -c " + HookInstallCommands.loginShellQuoted(lines.joined(separator: "\n"))
+    return LoginShell.posix(lines.joined(separator: "\n"))
   }
 
   /// The line appended: algorithm, blob and the key's name as its comment.

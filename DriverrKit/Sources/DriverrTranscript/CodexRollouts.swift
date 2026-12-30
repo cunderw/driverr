@@ -60,7 +60,7 @@ enum CodexRollouts {
       guard !path.isEmpty else { return nil }
       return Candidate(
         path: path,
-        cwd: trimmed(String(fields[1])),
+        cwd: unescaped(trimmed(String(fields[1]))),
         threadSource: trimmed(String(fields[2])),
         id: trimmed(String(fields[3])),
         modified: epoch(trimmed(String(fields[4]))),
@@ -119,6 +119,13 @@ enum CodexRollouts {
     return mainThreadCandidates(
       from: lines.joined(separator: "\n"), workingDirectory: workingDirectory
     ).first { $0.id == id }
+  }
+
+  /// The header's `cwd` as the path it names. The host prints the bytes between the JSON quotes,
+  /// where a Windows path doubles each backslash. A value that does not decode stays as it is.
+  private static func unescaped(_ value: String) -> String {
+    guard value.contains("\\") else { return value }
+    return (try? JSONDecoder().decode(String.self, from: Data("\"\(value)\"".utf8))) ?? value
   }
 
   private static func withoutTrailingSlash(_ path: String) -> String {

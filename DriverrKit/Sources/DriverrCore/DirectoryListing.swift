@@ -56,7 +56,7 @@ public struct DirectoryListing: Hashable, Sendable {
     let script =
       "cd -- \(cdArgument(path)) >/dev/null && printf '\\n%s\\n' \(marker) && pwd -P && "
       + "{ find -L . -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null; true; }"
-    return "sh -c " + HookInstallCommands.loginShellQuoted(script)
+    return LoginShell.posix(script)
   }
 
   static func cdArgument(_ path: String) -> String {

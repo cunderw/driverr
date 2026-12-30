@@ -386,8 +386,9 @@ public actor FakeTmuxHost {
       return cat(words, insideShell: insideShell)
     case "sh":
       guard words.count == 3, words[1] == "-c" else { return Self.failure("sh: usage", status: 2) }
-      if let details = processDetails(script: words[2]) { return details }
-      return execute(words[2], insideShell: true)
+      let script = LoginShell.unwrapped(words[2])
+      if let details = processDetails(script: script) { return details }
+      return execute(script, insideShell: true)
     default:
       return Self.failure("sh: \(name): command not found", status: 127)
     }
