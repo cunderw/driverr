@@ -13,7 +13,7 @@ struct DirectoryListingTests {
 
   /// The command the exec channel hands the login shell, for a `cd` argument already quoted.
   private static func expected(_ cdArgument: String) -> String {
-    "sh -c " + HookInstallCommands.loginShellQuoted(script(cdArgument))
+    LoginShell.posix(script(cdArgument))
   }
 
   private static func script(_ cdArgument: String) -> String {
@@ -107,8 +107,9 @@ struct DirectoryListingTests {
   @Test("a name holding a backslash and a quote reaches sh as one literal word, even through fish")
   func fishSafeWord() {
     let hostile = #"/srv/a\'; touch p; #"#
-    let word = Self.fishWord(afterShC: Self.command(hostile))
-    #expect(word == Self.script(#"'/srv/a\'\''; touch p; #'"#))
+    let command = Self.command(hostile)
+    #expect(Self.fishWord(afterShC: command) == String(command.dropFirst("sh -c '".count).dropLast()))
+    #expect(LoginShell.script(of: command) == Self.script(#"'/srv/a\'\''; touch p; #'"#))
   }
 
   // MARK: Parsing

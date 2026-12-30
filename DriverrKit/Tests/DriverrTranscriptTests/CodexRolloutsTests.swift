@@ -28,6 +28,14 @@ struct CodexRolloutsTests {
     #expect(candidate.isMainThread)
   }
 
+  /// The host prints `cwd` as it stands in the rollout's JSON, where a backslash is doubled.
+  @Test("a Windows cwd is read as JSON, so it matches the pane's")
+  func windowsWorkingDirectory() {
+    let output = candidateLine(cwd: #"C:\\Users\\me\\app"#)
+    #expect(CodexRollouts.candidates(from: output).first?.cwd == #"C:\Users\me\app"#)
+    #expect(CodexRollouts.mainThreadCandidates(from: output, workingDirectory: #"C:\Users\me\app"#).count == 1)
+  }
+
   @Test("a line with the wrong field count is dropped rather than guessed at")
   func malformedLineIsDropped() {
     #expect(CodexRollouts.candidates(from: "not\tenough\tfields").isEmpty)

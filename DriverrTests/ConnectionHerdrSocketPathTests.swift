@@ -114,7 +114,7 @@ struct ConnectionHerdrSocketPathTests {
     let observe = try #require(streamed.first { $0.contains("terminal session observe") })
     let control = try #require(streamed.first { $0.contains("terminal session control") })
     // Each stream goes to the login shell as one `sh -c` word. See `LoginShell`.
-    #expect(observe.hasPrefix("sh -c 'export HERDR_SOCKET_PATH=/run/herdr.sock; "))
-    #expect(control.hasPrefix("sh -c 'export HERDR_SOCKET_PATH=/run/herdr.sock; "))
+    #expect(LoginShell.script(of: observe)?.hasPrefix("export HERDR_SOCKET_PATH=/run/herdr.sock; ") == true)
+    #expect(LoginShell.script(of: control)?.hasPrefix("export HERDR_SOCKET_PATH=/run/herdr.sock; ") == true)
   }
 }

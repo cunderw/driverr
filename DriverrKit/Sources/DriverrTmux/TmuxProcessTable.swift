@@ -136,7 +136,7 @@ enum ClaudeRecordFiles {
         + "cat \(directory)/sessions/\(pid).json 2>/dev/null"
     }
     .joined(separator: "; ")
-    return "sh -c " + HookInstallCommands.loginShellQuoted(script)
+    return LoginShell.posix(script)
   }
 
   /// The text after each boundary, by pid. A pid the command did not ask for is dropped.

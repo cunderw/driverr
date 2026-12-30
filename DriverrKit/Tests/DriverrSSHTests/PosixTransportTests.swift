@@ -39,6 +39,6 @@ struct PosixTransportTests {
 
     _ = try await transport.posixOpen(#"herdr pane read 'a\'b'"#)
 
-    #expect(await transport.streamedCommands == [#"sh -c 'herdr pane read '\''a'\\''\''b'\'''"#])
+    #expect(await transport.streamedCommands == [#"sh -c 'eval "$(printf %b "herdr pane read \0047a\0134\0047b\0047")"'"#])
   }
 }

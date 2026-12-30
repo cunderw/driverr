@@ -101,11 +101,9 @@ public struct HookCommandDisplay: Hashable, Sendable {
 /// file, the `head` and the `mv`) leave it, and their message says only that nothing was
 /// replaced.
 ///
-/// Both commands run under `sh -c`, quoted for any login shell, because the exec channel
-/// hands the command to the login shell, which may be fish. fish reads `\\` and `\'` inside
-/// single quotes as escapes, so each `'` and `\` is written outside the quotes as `'\''` and
-/// `'\\'`, which bash, zsh, dash and fish all read as one character. csh and tcsh reject a
-/// multi-line single-quoted string, so those hosts cannot install.
+/// Both commands run under `sh -c`, wrapped by `LoginShell`, because the exec channel hands
+/// the command to the login shell. csh and tcsh reject a multi-line single-quoted string, so
+/// those hosts cannot install.
 ///
 /// ``maximumSettingsBytes`` is a limit Driverr sets, not one the host has. A settings file
 /// is a few kilobytes, and one far past that is refused, not edited.
@@ -147,7 +145,7 @@ public enum HookInstallCommands {
       "echo present $c",
       "cat \"$f\" || exit 1",
     ]
-    return "sh -c " + loginShellQuoted(lines.joined(separator: "\n"))
+    return LoginShell.posix(lines.joined(separator: "\n"))
   }
 
   /// Maps the read command's result to what it found, or to why it failed.
@@ -266,12 +264,12 @@ public enum HookInstallCommands {
       "set -- $c; [ \"$1 $2\" = \"\(written)\" ] || { rm -f \(part) 2>/dev/null; exit \(writeDidNotMatchExitStatus); }",
       "mv \(part) \"$f\" || exit 1",
     ]
-    return "sh -c " + loginShellQuoted(lines.joined(separator: "\n"))
+    return LoginShell.posix(lines.joined(separator: "\n"))
   }
 
   /// One single-quoted word that bash, zsh, dash and fish all read back as `script`: each
   /// `'` and `\` goes outside the quotes, escaped, because fish treats both as escapes
-  /// inside single quotes. See the type's comment.
+  /// inside single quotes. For a word that is not a whole script; `LoginShell` wraps those.
   public static func loginShellQuoted(_ script: String) -> String {
     var out = "'"
     for scalar in script.unicodeScalars {

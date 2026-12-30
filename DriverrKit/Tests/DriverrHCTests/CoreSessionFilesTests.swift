@@ -178,7 +178,7 @@ struct CoreSessionFilesTests {
     let asked = try execs(stream)
     #expect(asked.count == 1)
     #expect(asked.first?.on == nil)
-    #expect(asked.first?.line.contains("CLAUDE_CONFIG_DIR:-$HOME/.claude") == true)
+    #expect(asked.first.flatMap { LoginShell.script(of: $0.line) }?.contains("CLAUDE_CONFIG_DIR:-$HOME/.claude") == true)
   }
 
   @Test("a directory that cannot be learned falls back to the home's .claude")

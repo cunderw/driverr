@@ -58,7 +58,7 @@ struct FileExcerptTests {
       + "wc -c < \"$f\"; "
       + "n=$(head -c 8000 -- \"$f\" | LC_ALL=C tr -dc '\\000' | wc -c); "
       + "if [ $n -gt 0 ]; then echo binary; else echo text; head -c 262144 -- \"$f\"; fi"
-    return "sh -c " + HookInstallCommands.loginShellQuoted(script)
+    return LoginShell.posix(script)
   }
 
   private static func output(

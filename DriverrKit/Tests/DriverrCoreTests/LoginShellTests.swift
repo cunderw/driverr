@@ -10,7 +10,10 @@ import Testing
 struct LoginShellTests {
   /// Values that end a POSIX single-quoted word early under fish: a backslash before a
   /// quote, and a backslash before a backslash.
-  static let hostileValues = [#"a\\b"#, #"it\'s"#, #"/srv/a\'; touch p; #"#, #"\"#]
+  static let hostileValues = [
+    #"a\\b"#, #"it\'s"#, #"/srv/a\'; touch p; #"#, #"\"#, #"C:\Users\me"#,
+    #"$HOME `id` $(id) "q" 100% %s \n \047 \0047"#, "\u{E8} \u{2733}\nline two's",
+  ]
 
   /// The one word after `sh -c `, read with fish's rules: inside single quotes, `\'` is a
   /// quote and `\\` is a backslash, and any other `\` is literal. Outside quotes, `\` escapes
@@ -51,7 +54,21 @@ struct LoginShellTests {
   @Test("a value with a backslash and a quote reaches sh as one literal word, even through fish", arguments: hostileValues)
   func fishSafeWord(value: String) {
     let script = Self.printing(value)
-    #expect(Self.fishWord(afterShC: LoginShell.posix(script)) == script)
+    let command = LoginShell.posix(script)
+    let word = String(command.dropFirst("sh -c '".count).dropLast())
+    #expect(Self.fishWord(afterShC: command) == word)
+    #expect(LoginShell.script(of: command) == script)
+  }
+
+  /// PowerShell writes a quote inside a single-quoted string as `''`, not `'\''`, so the only
+  /// word it reads as `sh` does is one with no quote inside. Windows' sshd can have it as the
+  /// login shell.
+  @Test("the word holds no quote, so PowerShell reads it whole", arguments: hostileValues)
+  func powerShellSafeWord(value: String) {
+    let command = LoginShell.posix(Self.printing(value))
+    #expect(command.hasPrefix("sh -c '"))
+    #expect(command.hasSuffix("'"))
+    #expect(!command.dropFirst("sh -c '".count).dropLast().contains("'"))
   }
 
   /// Runs the wrapped command as the exec channel hands it to a login shell, and checks

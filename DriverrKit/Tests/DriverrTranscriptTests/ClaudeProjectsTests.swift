@@ -43,12 +43,23 @@ struct ClaudeProjectsTests {
     #expect(ClaudeProjects.slug(forWorkingDirectory: "/") == "-")
   }
 
-  /// Not normalised on purpose. A relative or tilde `cwd` derives a directory that does not
+  /// Established with a throwaway session: `…\sp ace_x+y` wrote `…-sp-ace-x-y`.
+  @Test("every other character that is not an ASCII letter or digit becomes a dash")
+  func otherCharacters() {
+    #expect(ClaudeProjects.slug(forWorkingDirectory: "/Users/x/sp ace_x+y") == "-Users-x-sp-ace-x-y")
+  }
+
+  @Test("a Windows path loses its drive colon and backslashes")
+  func windowsPaths() {
+    #expect(ClaudeProjects.slug(forWorkingDirectory: #"C:\Users\me"#) == "C--Users-me")
+    #expect(ClaudeProjects.slug(forWorkingDirectory: #"C:\Users\me\code\my.app"#) == "C--Users-me-code-my-app")
+  }
+
+  /// Not expanded on purpose. A relative or tilde `cwd` derives a directory that does not
   /// exist, which is the true answer; expanding `~` would guess the host's home.
-  @Test("nothing else is normalised")
-  func nothingElseIsNormalised() {
-    #expect(ClaudeProjects.slug(forWorkingDirectory: "~/dev/driverr") == "~-dev-driverr")
+  @Test("a relative or tilde path is not expanded")
+  func relativePathsAreNotExpanded() {
+    #expect(ClaudeProjects.slug(forWorkingDirectory: "~/dev/driverr") == "--dev-driverr")
     #expect(ClaudeProjects.slug(forWorkingDirectory: "dev/driverr") == "dev-driverr")
-    #expect(ClaudeProjects.slug(forWorkingDirectory: "/Users/x/a b") == "-Users-x-a b")
   }
 }

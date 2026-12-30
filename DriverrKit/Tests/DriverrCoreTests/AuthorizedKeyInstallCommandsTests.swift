@@ -99,7 +99,7 @@ struct AuthorizedKeyInstallCommandsTests {
       if command -v restorecon >/dev/null 2>&1; then { [ -z "$md" ] || restorecon "$d"; [ -z "$mf" ] || restorecon "$f"; } 2>/dev/null; fi
       echo installed
       """
-    #expect(AuthorizedKeyInstallCommands.install(Self.identity) == "sh -c " + HookInstallCommands.loginShellQuoted(script))
+    #expect(AuthorizedKeyInstallCommands.install(Self.identity) == LoginShell.posix(script))
   }
 
   @Test("a missing ~/.ssh is made 0700 with the file 0600, and a second run does nothing", arguments: ["/bin/sh", "/bin/bash", "/bin/zsh"])

@@ -28,7 +28,7 @@ public actor FakeAuthorizedKeysHost {
 
   public func answer(_ command: String) async -> CommandResult {
     if delay > .zero { try? await Task.sleep(for: delay) }
-    guard let script = FakeHookHost.script(of: command), let values = Self.values(in: script) else {
+    guard let script = LoginShell.script(of: command), let values = Self.values(in: script) else {
       return CommandResult(standardOutput: "", standardError: "sh: not found\n", exitStatus: 127)
     }
     if let failure {
